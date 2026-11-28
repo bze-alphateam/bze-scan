@@ -182,12 +182,18 @@ describe("DaoProposalPage", () => {
       await open(6);
       expect(screen.getByTestId("dao-proposal-status")).toHaveTextContent("Passed (executed)");
       expect(tile("time")).toHaveTextContent("Settled");
+      // The date once, then the time and the settle block.
+      expect(tile("time").textContent?.match(/Nov 13, 2099/g)).toHaveLength(1);
+      expect(tile("time")).toHaveTextContent("10:05 UTC · block 25,102,500");
+      expect(within(tile("time")).getByRole("link", { name: /25,102,500/ })).toHaveAttribute("href", "/blocks/25102500");
       const outcome = screen.getByTestId("dao-outcome");
       expect(outcome).toHaveTextContent("The proposal passed and its messages ran as the DAO");
       expect(within(outcome).getByTestId("settle-tx")).toHaveAttribute("href", `/txs/${"55".repeat(32)}`);
       expect(within(outcome).getByTestId("dao-deposit")).toHaveTextContent("Deposit of 1 BZE: refunded to the proposer");
       expect(screen.queryByTestId("expedited-tag")).toBeNull();
       expect(screen.queryByTestId("checks-expedite")).toBeNull();
+      expect(screen.getByTestId("checks-regular")).toHaveTextContent("At the end of voting");
+      expect(screen.getByTestId("dao-result")).not.toHaveTextContent("Anyone can settle");
     });
   });
 

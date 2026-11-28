@@ -4,6 +4,7 @@ import path from "node:path";
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import type { Label, MessageEvent, Transfer } from "@/api/types";
 import { renderWithProviders } from "@/test/render";
 
 import { createRenderContext, rendererFor } from "./registry";
@@ -52,6 +53,66 @@ describe("DAO messages", () => {
     expect(title({ ...fixture("dao-settle-proposal"), events: [] })).toBe("Settled DAO proposal #12");
     const expired = { ...fixture("dao-settle-proposal"), events: [{ type: "bze.dao.EventProposalSettled", attrs: { status: 4 } }] };
     expect(title(expired)).toBe("Settled DAO proposal #12 · expired");
+  });
+
+  describe("where a proposal deposit went", () => {
+    const DAO_MODULE = "bze1vwr8z00ty7mqnk4dtchr9mn9j96nuh6wy6knxr";
+    const TREASURY = "bze1treasury0000000000000000000000000000000";
+    const BURNER = "bze1pj73qt0lk9q64vwx4veu53ez6la2409wewcfqq";
+    const B = "bze1m3kq7xzx2c0w6wyd5ys8xhzm8wxdq0p9fz9ds4";
+    const move = (sender: string, recipient: string, recipient_label: Label | null = null): Transfer => ({
+      seq: 1,
+      msg_index: 0,
+      kind: "transfer",
+      sender,
+      sender_label: null,
+      recipient,
+      recipient_label,
+      denom: "ubze",
+      amount: "50000000000",
+      symbol: "BZE",
+      exponent: 6,
+    });
+    const released = (refunded: unknown, destination: string) => ({
+      type: "bze.dao.EventDepositReleased",
+      attrs: { id: "12", amount: "50000000000ubze", refunded, destination },
+    });
+    const reason = (m: RenderMessage, t: Transfer) => rendererFor(m.type_url).reasonFor!(t, m, ctx);
+    const withEvents = (name: string, ...events: MessageEvent[]) => {
+      const m = fixture(name);
+      return { ...m, events: [...(m.events ?? []), ...events] };
+    };
+
+    it("tells the deposit into the module from the proposal cost on submission", () => {
+      const submit = fixture("dao-submit-proposal");
+      expect(reason(submit, move(A, DAO_MODULE))).toBe("DAO proposal deposit");
+      expect(reason(submit, move(A, BURNER))).toBe("DAO proposal cost");
+    });
+
+    it("labels the deposit coming back to the proposer as refunded, on settle, cancel and cleanup", () => {
+      for (const name of ["dao-settle-proposal", "dao-cancel-proposal", "dao-cleanup-proposal"]) {
+        expect(reason(withEvents(name, released(true, A)), move(DAO_MODULE, A))).toBe("DAO proposal deposit refunded");
+        expect(reason(withEvents(name, released("true", A)), move(DAO_MODULE, A))).toBe("DAO proposal deposit refunded");
+      }
+    });
+
+    it("labels a kept deposit by where it went", () => {
+      const settle = (dest: string) => withEvents("dao-settle-proposal", released(false, dest));
+      expect(reason(settle(TREASURY), move(DAO_MODULE, TREASURY, { name: "DAO #2", kind: "dao" }))).toBe("DAO proposal deposit kept: sent to the DAO treasury");
+      expect(reason(settle(BURNER), move(DAO_MODULE, BURNER, { name: "Burner", kind: "module" }))).toBe("DAO proposal deposit kept: sent for burning");
+      expect(reason(settle(TREASURY), move(DAO_MODULE, TREASURY))).toBe("DAO proposal deposit kept");
+    });
+
+    it("reads other transfers of the message as the message, never as the deposit", () => {
+      const settle = withEvents("dao-settle-proposal", released(true, A));
+      // An executed proposal's own action: the treasury pays someone.
+      expect(reason(settle, move(TREASURY, B))).toBe("Settled DAO proposal #12 · passed and executed");
+      expect(reason(fixture("dao-cancel-proposal"), move(A, B))).toBe("Cancelled DAO proposal #12");
+    });
+
+    it("still calls a release from the module the deposit when the event is missing", () => {
+      expect(reason(fixture("dao-settle-proposal"), move(DAO_MODULE, A))).toBe("DAO proposal deposit released");
+    });
   });
 
   it("explains why the actions of a settled proposal failed", () => {
