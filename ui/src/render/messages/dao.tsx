@@ -1,5 +1,7 @@
 import { Stack, Text } from "@chakra-ui/react";
 
+import type { Transfer } from "@/api/types";
+
 import { Account, accountName, Fields, humanise, obj, str } from "./common";
 import { renderer, type BodyProps, type MessageRenderer, type RenderMessage } from "./types";
 import { durationSeconds, formatDuration } from "@/lib/parameters";
@@ -58,6 +60,28 @@ function settleOutcome(msg: RenderMessage): string | null {
   }
 }
 
+/** The x/dao module account: it holds every proposal deposit between submission and release. */
+const DAO_MODULE_ADDRESS = "bze1vwr8z00ty7mqnk4dtchr9mn9j96nuh6wy6knxr";
+
+/** What a submission pays: the deposit into the module account, the proposal cost anywhere else. */
+const submitReason = (t: Transfer) => (t.recipient === DAO_MODULE_ADDRESS ? "DAO proposal deposit" : "DAO proposal cost");
+
+/**
+ * A deposit leaving the module account on settle, cancel or cleanup: back to
+ * the proposer (refunded) or kept, sent to the DAO's treasury or to the burner
+ * as the pinned config says. Other transfers of the message (the actions an
+ * executed proposal runs as the DAO) read as the message.
+ */
+function releaseReason(t: Transfer, msg: RenderMessage, fallback: string): string {
+  if (t.sender !== DAO_MODULE_ADDRESS) return fallback;
+  const released = eventsOf(msg, "bze.dao.EventDepositReleased")[0];
+  if (!released) return "DAO proposal deposit released";
+  if (released.refunded === true || released.refunded === "true") return "DAO proposal deposit refunded";
+  if (t.recipient_label?.kind === "dao") return "DAO proposal deposit kept: sent to the DAO treasury";
+  if (t.recipient_label?.kind === "module") return "DAO proposal deposit kept: sent for burning";
+  return "DAO proposal deposit kept";
+}
+
 const quoted = (name: string | null) => (name ? `“${name}”` : "");
 
 function typeWords(msg: RenderMessage): string {
@@ -99,7 +123,7 @@ const createDao = renderer({
 const submitProposal = renderer({
   category: "governance",
   title: (msg) => `Proposed ${quoted(str(msg, "title")) || "a change"} in ${daoRef(msg)}`,
-  reasonFor: () => "DAO proposal cost",
+  reasonFor: submitReason,
   Body: function SubmitProposalBody({ msg, ctx }: BodyProps) {
     const list = nestedMessages(msg);
     return (
@@ -138,13 +162,15 @@ const vote = renderer({
   ),
 });
 
+const settleTitle = (msg: RenderMessage) => {
+  const outcome = settleOutcome(msg);
+  return `Settled ${proposalRef(msg)}${outcome ? ` · ${outcome}` : ""}`;
+};
+
 const settle = renderer({
   category: "governance",
-  title: (msg) => {
-    const outcome = settleOutcome(msg);
-    return `Settled ${proposalRef(msg)}${outcome ? ` · ${outcome}` : ""}`;
-  },
-  reasonFor: () => "DAO proposal deposit",
+  title: settleTitle,
+  reasonFor: (t, msg) => releaseReason(t, msg, settleTitle(msg)),
   Body: function SettleBody({ msg, ctx }: BodyProps) {
     const settled = eventsOf(msg, "bze.dao.EventProposalSettled")[0];
     const executed = eventsOf(msg, "bze.dao.EventProposalExecuted")[0];
@@ -162,15 +188,21 @@ const settle = renderer({
   },
 });
 
+const cancelTitle = (msg: RenderMessage) => `Cancelled ${proposalRef(msg)}`;
+
 const cancel = renderer({
   category: "governance",
-  title: (msg) => `Cancelled ${proposalRef(msg)}`,
+  title: cancelTitle,
+  reasonFor: (t, msg) => releaseReason(t, msg, cancelTitle(msg)),
   Body: ({ msg, ctx }: BodyProps) => <Fields rows={[{ label: "Cancelled by", value: <Account address={str(msg, "proposer")} ctx={ctx} /> }]} />,
 });
 
+const cleanupTitle = (msg: RenderMessage) => `Cleaned up ${proposalRef(msg)}`;
+
 const cleanup = renderer({
   category: "governance",
-  title: (msg) => `Cleaned up ${proposalRef(msg)}`,
+  title: cleanupTitle,
+  reasonFor: (t, msg) => releaseReason(t, msg, cleanupTitle(msg)),
   Body: ({ msg, ctx }: BodyProps) => <Fields rows={[{ label: "Cleaned by", value: <Account address={str(msg, "sender")} ctx={ctx} /> }]} />,
 });
 

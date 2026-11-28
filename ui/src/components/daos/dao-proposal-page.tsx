@@ -24,7 +24,7 @@ import { Tile } from "@/components/ui/tile";
 import { TimeAgo } from "@/components/ui/time-ago";
 import { VTabPanel, VTabs, VTabsBar } from "@/components/ui/vtabs";
 import { daoAppLinks } from "@/lib/links";
-import { formatCount, formatDate, formatDateTime, formatPct, shortHash } from "@/lib/format";
+import { formatCount, formatDate, formatDateTime, formatPct, formatTime, shortHash } from "@/lib/format";
 import { destinationText, daoHref } from "@/render/daos";
 import {
   checkGroups,
@@ -181,13 +181,22 @@ function SummaryTiles({ p, now }: { p: DaoProposal; now: Date }) {
   } else if (p.status === "cancelled") {
     time = <Tile label="Cancelled" small value={p.cancelled_height != null ? <>block {blockLink(p.cancelled_height)}</> : null} data-testid="tile-time" />;
   } else {
+    // The date once as the value; the time (and the settle block when known) under it.
     const settled = p.tally_updated_at ?? p.voting_end;
+    const height = p.tally_updated_at ? p.settled_height : null;
     time = (
       <Tile
         label={p.tally_updated_at ? "Settled" : "Voting ended"}
         small
         value={settled ? formatDate(settled) : null}
-        sub={settled ? formatDateTime(settled, { seconds: false }) : null}
+        sub={
+          settled ? (
+            <>
+              {formatTime(settled)}
+              {height != null && <> · block {blockLink(height)}</>}
+            </>
+          ) : null
+        }
         data-testid="tile-time"
       />
     );

@@ -104,6 +104,25 @@ export interface CheckGroup {
 const pct = (v: string | null) => (v == null ? "—" : formatPct(v));
 const needed = (v: string | null) => (v == null ? "" : ` · ${v} needed`);
 
+type Heading = Pick<CheckGroup, "title" | "note">;
+
+/** The regular bars' heading: what settling needs while voting, what it was counted against once it is over. */
+function regularHeading(p: Pick<DaoProposal, "status" | "expedited_early">): Heading {
+  if (p.status === "voting") return { title: "When voting ends", note: "Anyone can settle the proposal once the voting period is over." };
+  if (p.status === "cancelled") return { title: "The voting bars", note: "The proposal was cancelled before it was counted." };
+  if (p.expedited_early) return { title: "At the end of voting", note: "The bars that apply when the voting period runs out; this proposal was settled early instead." };
+  return { title: "At the end of voting", note: "The bars the proposal was counted against." };
+}
+
+/** The early-settle bars' heading, worded for an open or a finished proposal. */
+function expediteHeading(p: Pick<DaoProposal, "status" | "expedited_early">): Heading {
+  if (p.status === "voting") {
+    return { title: "To settle early", note: "An expedited proposal can be settled before the voting period ends once both bars are met." };
+  }
+  if (p.expedited_early) return { title: "Settled early", note: "Both bars were met, so the proposal was settled before the voting period ended." };
+  return { title: "To settle early", note: "The bars an early finish needed; the proposal was not settled early." };
+}
+
 /**
  * The result as checks, from the API's verdicts (`checks`), with the figures
  * that explain them. The regular rule: turnout at or above the quorum and Yes
@@ -120,8 +139,7 @@ export function checkGroups(p: DaoProposal): CheckGroup[] {
   const groups: CheckGroup[] = [
     {
       key: "regular",
-      title: "When voting ends",
-      note: "Anyone can settle the proposal once the voting period is over.",
+      ...regularHeading(p),
       lines: [
         {
           key: "quorum",
@@ -141,8 +159,7 @@ export function checkGroups(p: DaoProposal): CheckGroup[] {
   if (p.checks.expedite) {
     groups.push({
       key: "expedite",
-      title: "To settle early",
-      note: "An expedited proposal can be settled before the voting period ends once both bars are met.",
+      ...expediteHeading(p),
       lines: [
         {
           key: "expedite-quorum",

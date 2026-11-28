@@ -166,6 +166,15 @@ export function formatDate(time: string | Date): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
 
+/** `14:32 UTC`: the time of day of `formatDateTime` without its date. */
+export function formatTime(time: string | Date): string {
+  const d = new Date(time);
+  if (Number.isNaN(d.getTime())) {
+    return "";
+  }
+  return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+}
+
 /** `1st`, `2nd`, `3rd`, `11th`, `22nd`. */
 export function ordinal(n: number): string {
   const tens = n % 100;

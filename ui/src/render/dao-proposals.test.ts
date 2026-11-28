@@ -131,6 +131,39 @@ describe("checkGroups", () => {
     expect(groups[1].lines[1].detail).toBe("70.0% of the full voting power said Yes · more than 66% needed");
   });
 
+  describe("headings", () => {
+    const both = { regular: { quorum_met: true, threshold_met: true, passes: true }, expedite: { quorum_met: true, yes_met: true, passes: true } };
+    const headings = (extra: Partial<DaoProposal>) => checkGroups(proposal({ expedited: true, checks: both, ...extra })).map((g) => [g.title, g.note]);
+
+    it("says anyone can settle, and how to settle early, only while voting", () => {
+      expect(headings({ status: "voting" })).toEqual([
+        ["When voting ends", "Anyone can settle the proposal once the voting period is over."],
+        ["To settle early", "An expedited proposal can be settled before the voting period ends once both bars are met."],
+      ]);
+      expect(headings({ status: "voting", voting_ended: true })[0][1]).toBe("Anyone can settle the proposal once the voting period is over.");
+    });
+
+    it("words the bars of a finished proposal as what it was counted against", () => {
+      for (const status of ["executed", "execution_failed", "rejected", "expired"] as const) {
+        const [regular, expedite] = headings({ status, expedited_early: false });
+        expect(regular).toEqual(["At the end of voting", "The bars the proposal was counted against."]);
+        expect(expedite).toEqual(["To settle early", "The bars an early finish needed; the proposal was not settled early."]);
+        expect([regular[1], expedite[1]].join(" ")).not.toMatch(/Anyone can settle|can be settled/);
+      }
+    });
+
+    it("says a proposal settled early was settled before the voting period ended", () => {
+      expect(headings({ status: "executed", expedited_early: true })).toEqual([
+        ["At the end of voting", "The bars that apply when the voting period runs out; this proposal was settled early instead."],
+        ["Settled early", "Both bars were met, so the proposal was settled before the voting period ended."],
+      ]);
+    });
+
+    it("says a cancelled proposal was never counted", () => {
+      expect(headings({ status: "cancelled" })[0]).toEqual(["The voting bars", "The proposal was cancelled before it was counted."]);
+    });
+  });
+
   it("says the bar is unknown when the pinned rules lack it", () => {
     const [regular] = checkGroups(proposal({ pinned_config: {} }));
     expect(regular.lines[1].detail).toContain("more than the threshold needed");
