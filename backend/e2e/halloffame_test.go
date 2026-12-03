@@ -35,7 +35,8 @@ func monikersOf(items []dto.Validator) []string {
 
 // The Hall of Fame: bonded, unjailed validators whose account voted on
 // each of the last four proposals whose voting ended, that missed at most
-// ten blocks and that came back within ten minutes of the last decided
+// ten blocks and were not jailed within the signing window and that came
+// back within ten minutes of the last decided
 // upgrade's halt, by voting power ascending. Older proposals and upgrades
 // don't count.
 func TestHallOfFameAppliesTheRule(t *testing.T) {
@@ -108,6 +109,28 @@ func TestHallOfFameAppliesTheRule(t *testing.T) {
 	assert.Equal(t, int64(10), *fame.Items[1].MissedBlocks, "ten missed blocks are allowed")
 	assert.Nil(t, fame.Rules.Upgrade, "no upgrade computed")
 	assert.Equal(t, 600, fame.Rules.MaxSecondsBack)
+
+	// A jail resets the slashing module's missed count: large, slashed and
+	// jailed within the signing window then unjailed, shows no missed block
+	// but stays out until the window has moved past the jail.
+	e.setCursor(t, 50000)
+	_, err = e.db.Exec(`INSERT INTO explorer.validator_events (height, tx_index, seq, operator_address, kind, details, time)
+		VALUES (40001, -1, 99998, $1, 'slashed', '{"reason":"missing_signature"}', now()),
+		       (40001, -1, 99999, $1, 'jailed', '{"from":false,"to":true}', now())`, large.op)
+	require.NoError(t, err)
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, []string{small.moniker}, monikersOf(fame.Items), "large was jailed within the window")
+	e.setCursor(t, 50001)
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, []string{small.moniker, large.moniker}, monikersOf(fame.Items), "the window moved past the jail")
+	assert.False(t, fame.Items[1].JailedInWindow)
+	e.setCursor(t, 50000)
+	_, err = e.db.Exec(`DELETE FROM explorer.validator_events WHERE kind = 'jailed' AND seq = 99999 AND operator_address = $1`, large.op)
+	require.NoError(t, err)
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, []string{small.moniker}, monikersOf(fame.Items), "a slash alone counts too")
+	_, err = e.db.Exec(`DELETE FROM explorer.validator_events WHERE seq = 99998 AND operator_address = $1`, large.op)
+	require.NoError(t, err)
 
 	// The last computed upgrade: large came back after exactly the ten
 	// minutes allowed, small one second later.
