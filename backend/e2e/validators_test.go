@@ -545,6 +545,8 @@ func TestJailedValidatorsCarryTheirJail(t *testing.T) {
 	require.NotNil(t, v.Jail)
 	assert.Nil(t, v.Jail.Height, "unjailed after its slash: no jail block in range")
 	assert.Equal(t, "-", reason(v))
+	assert.True(t, v.JailedInWindow, "unjailed within the signing window")
+	assert.Nil(t, v.Uptime)
 
 	v = byOp[free]
 	assert.Nil(t, v.Jail, "not jailed")

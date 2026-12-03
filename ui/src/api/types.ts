@@ -336,7 +336,7 @@ export interface Validator {
   /** How a currently jailed validator was jailed; null for any other. */
   jail: ValidatorJail | null;
   /**
-   * Slashed or jailed within the last `signed_blocks_window` blocks: the jail reset the slashing module's count, so
+   * Slashed, jailed or unjailed within the last `signed_blocks_window` blocks: the jail reset the slashing module's count, so
    * `missed_blocks` covers only the blocks since the unjail and `uptime` is null. Absent from older backends.
    */
   jailed_in_window?: boolean;
