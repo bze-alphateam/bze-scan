@@ -548,7 +548,8 @@ func TestJailedValidatorsCarryTheirJail(t *testing.T) {
 
 	v = byOp[free]
 	assert.Nil(t, v.Jail, "not jailed")
-	assert.NotNil(t, v.Uptime)
+	assert.True(t, v.JailedInWindow, "slashed within the signing window")
+	assert.Nil(t, v.Uptime, "the slash reset the chain's missed count")
 
 	// The validator page says the same.
 	resp, err := http.Get(base + "/api/v1/validators/" + downtime)
