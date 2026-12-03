@@ -252,8 +252,8 @@ type Validator struct {
 	LastSignedTime *time.Time `json:"last_signed_time"`
 	// Jail is set for a currently jailed validator, null otherwise.
 	Jail *Jail `json:"jail"`
-	// JailedInWindow is whether the validator was slashed or jailed within
-	// the last SignedBlocksWindow blocks: the jail reset the slashing
+	// JailedInWindow is whether the validator was slashed, jailed or
+	// unjailed within the last SignedBlocksWindow blocks: the jail reset the slashing
 	// module's count, so MissedBlocks covers only the blocks since the
 	// unjail and Uptime is null.
 	JailedInWindow bool `json:"jailed_in_window"`

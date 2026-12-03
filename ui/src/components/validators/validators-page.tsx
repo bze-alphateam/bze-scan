@@ -392,7 +392,7 @@ export function ValidatorsView({ list, fame }: { list: ValidatorList; fame: Fame
   const footnote = (
     <Text color="fg.muted" fontSize="13px">
       Commission is the share of your rewards the validator keeps. Uptime is the share of the last {formatCount(window)} blocks the
-      validator signed. The dot next to it is green while an active validator signs blocks, red once it missed the last 10 in a
+      validator signed; a validator jailed within them shows none until they pass. The dot next to it is green while an active validator signs blocks, red once it missed the last 10 in a
       row.
     </Text>
   );

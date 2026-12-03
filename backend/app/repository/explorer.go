@@ -454,10 +454,10 @@ type ValidatorSummary struct {
 	JailHeight *int64
 	JailTime   *time.Time
 	JailReason *string
-	// JailedInWindow is whether the validator was slashed or jailed within
-	// the last SignedBlocksWindow blocks up to the live cursor. The slashing
-	// module resets the signing info on a jail, so its MissedBlocks then
-	// covers only the blocks since the unjail.
+	// JailedInWindow is whether the validator was slashed, jailed or
+	// unjailed within the last SignedBlocksWindow blocks up to the live
+	// cursor. The slashing module resets the signing info on a jail, so its
+	// MissedBlocks then covers only the blocks since the unjail.
 	JailedInWindow bool
 }
 
@@ -465,13 +465,15 @@ type ValidatorSummary struct {
 // miss to be shown offline.
 const OfflineMissedInARow = 10
 
-// jailedInWindow is whether the validators row aliased t has a slashed or
-// jailed event within its signing window up to the live cursor (see
-// ValidatorSummary.JailedInWindow); false while either is unknown. Both
-// kinds: an older slash may have no jailed row.
+// jailedInWindow is whether the validators row aliased t has a slashed,
+// jailed or unjailed event within its signing window up to the live cursor
+// (see ValidatorSummary.JailedInWindow); false while either is unknown.
+// slashed and jailed: an older slash may have no jailed row. unjailed: the
+// count restarts at the unjail, so a jail longer than the window followed
+// by a recent unjail still leaves a short count.
 func jailedInWindow(t string) string {
 	return `EXISTS (SELECT 1 FROM explorer.validator_events e
-		   WHERE e.operator_address = ` + t + `.operator_address AND e.kind IN ('slashed', 'jailed')
+		   WHERE e.operator_address = ` + t + `.operator_address AND e.kind IN ('slashed', 'jailed', 'unjailed')
 		     AND e.height > (SELECT value::bigint FROM explorer.indexer_state WHERE key = 'last_indexed_height')
 		                    - ` + t + `.signed_blocks_window)`
 }
@@ -602,8 +604,8 @@ type HallOfFameUpgrade struct {
 // whatever the option, on every one of the last HallOfFameProposals proposals
 // whose voting ended (all of them while there are fewer; nobody while
 // none ended), that missed at most HallOfFameMaxMissedBlocks blocks of the
-// signing window and were neither slashed nor jailed within it (a jail
-// resets the missed count) and that came back at most HallOfFameMaxSecondsBack after
+// signing window and were neither slashed, jailed nor unjailed within it
+// (a jail resets the missed count) and that came back at most HallOfFameMaxSecondsBack after
 // the halt of the last decided upgrade (a validator outside the set at that
 // upgrade does not qualify; no condition while no upgrade is decided), by
 // voting power ascending.
