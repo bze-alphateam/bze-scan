@@ -103,6 +103,7 @@ describe("rates", () => {
     expect(uptimeDetail(0, 10_000)).toBe("signed all of the last 10,000 blocks");
     expect(uptimeDetail(160, 10_000)).toBe("missed 160 of the last 10,000 blocks");
     expect(uptimeDetail(3, null)).toBeNull();
+    expect(uptimeDetail(0, 10_000, true)).toBe("jailed within the last 10,000 blocks, not counted until they pass");
   });
 });
 

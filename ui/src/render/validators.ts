@@ -241,10 +241,11 @@ export function inactiveLabel(status: Validator["status"]): string {
   return status === "unbonding" ? "Unbonding" : "Not active";
 }
 
-/** The uptime tile's sub-line from the signing window. */
-export function uptimeDetail(missed: number | null, window: number | null): string | null {
+/** The uptime tile's sub-line from the signing window; a jail within it reset the chain's count. */
+export function uptimeDetail(missed: number | null, window: number | null, jailedInWindow = false): string | null {
   if (window == null) return null;
   const w = formatCount(window);
+  if (jailedInWindow) return `jailed within the last ${w} blocks, not counted until they pass`;
   if (!missed) return `signed all of the last ${w} blocks`;
   return `missed ${formatCount(missed)} of the last ${w} blocks`;
 }
