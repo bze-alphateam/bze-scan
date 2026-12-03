@@ -252,6 +252,11 @@ type Validator struct {
 	LastSignedTime *time.Time `json:"last_signed_time"`
 	// Jail is set for a currently jailed validator, null otherwise.
 	Jail *Jail `json:"jail"`
+	// JailedInWindow is whether the validator was slashed or jailed within
+	// the last SignedBlocksWindow blocks: the jail reset the slashing
+	// module's count, so MissedBlocks covers only the blocks since the
+	// unjail and Uptime is null.
+	JailedInWindow bool `json:"jailed_in_window"`
 }
 
 // Jail is how a currently jailed validator was jailed: the latest slashed
@@ -276,10 +281,12 @@ type RecentVotes struct {
 // NewValidator maps a validator list row. Uptime is 1 − missed / window,
 // from the slashing module's signing info, in percent, null unless the
 // validator is bonded and not jailed: the slashing module stops counting
-// outside the active set, so the figure would be stale.
+// outside the active set, so the figure would be stale. It is null too
+// while a slash or jail lies within the signing window: the jail reset the
+// count, so the figure would cover only the blocks since the unjail.
 func NewValidator(v repository.ValidatorSummary) Validator {
 	var up *string
-	if v.Status == "bonded" && !v.Jailed {
+	if v.Status == "bonded" && !v.Jailed && !v.JailedInWindow {
 		up = uptime(v.MissedBlocks, v.SignedBlocksWindow)
 	}
 	return Validator{
@@ -290,7 +297,7 @@ func NewValidator(v repository.ValidatorSummary) Validator {
 		RecentVotes:  RecentVotes{Voted: v.RecentVotes, Of: v.RecentProposals},
 		Offline:      offline(v.MissedInARow),
 		MissedInARow: v.MissedInARow, LastSignedHeight: v.LastSignedHeight,
-		LastSignedTime: utc(v.LastSignedTime), Jail: newJail(v),
+		LastSignedTime: utc(v.LastSignedTime), Jail: newJail(v), JailedInWindow: v.JailedInWindow,
 	}
 }
 

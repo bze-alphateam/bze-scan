@@ -121,6 +121,16 @@ func TestNewValidatorUptime(t *testing.T) {
 	}
 }
 
+func TestUptimeIsNullWhileAJailIsWithinTheWindow(t *testing.T) {
+	missed, window := int64(0), int64(10000)
+	v := dto.NewValidator(repository.ValidatorSummary{
+		Status: "bonded", JailedInWindow: true, MissedBlocks: &missed, SignedBlocksWindow: &window,
+	})
+	assert.Nil(t, v.Uptime, "the jail reset the count")
+	assert.True(t, v.JailedInWindow)
+	assert.Equal(t, &missed, v.MissedBlocks, "the raw signing info stays")
+}
+
 func TestUptimeIsNullOutsideTheActiveSet(t *testing.T) {
 	missed, window := int64(16), int64(10000)
 	cases := []struct {

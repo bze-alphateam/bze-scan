@@ -198,7 +198,7 @@ function Tiles({
               <OnlineDot v={v} avgBlockMs={avgBlockMs} />
             </Flex>
           }
-          sub={uptimeDetail(v.missed_blocks, signedWindow)}
+          sub={uptimeDetail(v.missed_blocks, signedWindow, v.jailed_in_window)}
         />
       )}
     </SimpleGrid>

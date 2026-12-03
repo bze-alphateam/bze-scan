@@ -296,7 +296,7 @@ export interface Validator {
   tokens: string;
   voting_power_pct: string | null;
   commission_rate: string;
-  /** Null outside the active set (not bonded, or jailed): the slashing module stops counting there. */
+  /** Null outside the active set (not bonded, or jailed): the slashing module stops counting there; null too while `jailed_in_window`. */
   uptime: string | null;
   jailed: boolean;
   status: ValidatorStatus;
@@ -317,6 +317,11 @@ export interface Validator {
   last_signed_time: string | null;
   /** How a currently jailed validator was jailed; null for any other. */
   jail: ValidatorJail | null;
+  /**
+   * Slashed or jailed within the last `signed_blocks_window` blocks: the jail reset the slashing module's count, so
+   * `missed_blocks` covers only the blocks since the unjail and `uptime` is null. Absent from older backends.
+   */
+  jailed_in_window?: boolean;
 }
 
 /** The latest `slashed` event of a jailed validator (unless an `unjailed` one is newer); the fields are null when the jail is below the indexed history. */

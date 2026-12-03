@@ -454,11 +454,27 @@ type ValidatorSummary struct {
 	JailHeight *int64
 	JailTime   *time.Time
 	JailReason *string
+	// JailedInWindow is whether the validator was slashed or jailed within
+	// the last SignedBlocksWindow blocks up to the live cursor. The slashing
+	// module resets the signing info on a jail, so its MissedBlocks then
+	// covers only the blocks since the unjail.
+	JailedInWindow bool
 }
 
 // OfflineMissedInARow is how many blocks in a row an active validator must
 // miss to be shown offline.
 const OfflineMissedInARow = 10
+
+// jailedInWindow is whether the validators row aliased t has a slashed or
+// jailed event within its signing window up to the live cursor (see
+// ValidatorSummary.JailedInWindow); false while either is unknown. Both
+// kinds: an older slash may have no jailed row.
+func jailedInWindow(t string) string {
+	return `EXISTS (SELECT 1 FROM explorer.validator_events e
+		   WHERE e.operator_address = ` + t + `.operator_address AND e.kind IN ('slashed', 'jailed')
+		     AND e.height > (SELECT value::bigint FROM explorer.indexer_state WHERE key = 'last_indexed_height')
+		                    - ` + t + `.signed_blocks_window)`
+}
 
 // signingCols are last_signed_height and the missed-in-a-row count of the
 // validators row aliased t (see ValidatorSummary).
@@ -486,7 +502,8 @@ func signingCols(t string) string {
 		                    FROM explorer.indexer_state)) AS since) s)
 		END,
 		(SELECT b.time FROM explorer.blocks b WHERE b.height = ` + t + `.last_signed_height),
-		` + jail("e.height") + `, ` + jail("e.time") + `, ` + jail("e.details->>'reason'")
+		` + jail("e.height") + `, ` + jail("e.time") + `, ` + jail("e.details->>'reason'") + `,
+		` + jailedInWindow(t)
 }
 
 // RecentProposals is how many of the last proposals whose voting ended a
@@ -555,7 +572,7 @@ func scanValidatorSummaries(rows pgx.Rows) ([]ValidatorSummary, error) {
 		var v ValidatorSummary
 		if err := rows.Scan(&v.Position, &v.Rank, &v.Moniker, &v.OperatorAddress, &v.Tokens, &v.VotingPowerPct,
 			&v.CommissionRate, &v.MissedBlocks, &v.SignedBlocksWindow, &v.Jailed, &v.Status, &v.LogoURL,
-			&v.RecentVotes, &v.RecentProposals, &v.LastSignedHeight, &v.MissedInARow, &v.LastSignedTime, &v.JailHeight, &v.JailTime, &v.JailReason); err != nil {
+			&v.RecentVotes, &v.RecentProposals, &v.LastSignedHeight, &v.MissedInARow, &v.LastSignedTime, &v.JailHeight, &v.JailTime, &v.JailReason, &v.JailedInWindow); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -585,7 +602,8 @@ type HallOfFameUpgrade struct {
 // whatever the option, on every one of the last HallOfFameProposals proposals
 // whose voting ended (all of them while there are fewer; nobody while
 // none ended), that missed at most HallOfFameMaxMissedBlocks blocks of the
-// signing window and that came back at most HallOfFameMaxSecondsBack after
+// signing window and were neither slashed nor jailed within it (a jail
+// resets the missed count) and that came back at most HallOfFameMaxSecondsBack after
 // the halt of the last decided upgrade (a validator outside the set at that
 // upgrade does not qualify; no condition while no upgrade is decided), by
 // voting power ascending.
@@ -618,6 +636,7 @@ func (r *Explorer) HallOfFame(ctx context.Context) (*HallOfFame, error) {
 		       `+signingCols("v")+`
 		  FROM explorer.validators v
 		 WHERE status = 'bonded' AND NOT jailed AND missed_blocks <= $1
+		   AND NOT `+jailedInWindow("v")+`
 		   AND EXISTS (SELECT 1 FROM recent)
 		   AND NOT EXISTS (SELECT 1 FROM recent r WHERE NOT EXISTS (
 		       SELECT 1 FROM explorer.proposal_votes pv WHERE pv.voter = account_address AND pv.proposal_id = r.id))
@@ -701,7 +720,7 @@ func (r *Explorer) Validator(ctx context.Context, operator string) (*ValidatorDe
 		FROM explorer.validators vl WHERE operator_address = $1`, operator).Scan(
 		&v.Rank, &v.Moniker, &v.Tokens, &v.VotingPowerPct, &v.CommissionRate,
 		&v.MissedBlocks, &v.SignedBlocksWindow, &v.Jailed, &v.Status, &v.LogoURL, &v.RecentVotes, &v.RecentProposals,
-		&v.LastSignedHeight, &v.MissedInARow, &v.LastSignedTime, &v.JailHeight, &v.JailTime, &v.JailReason,
+		&v.LastSignedHeight, &v.MissedInARow, &v.LastSignedTime, &v.JailHeight, &v.JailTime, &v.JailReason, &v.JailedInWindow,
 		&v.AccountAddress, &v.ConsensusAddress, &v.ConsensusPubkey, &v.Identity, &v.Website, &v.SecurityContact,
 		&v.Details, &v.Tombstoned, &v.JailedUntil, &v.DelegatorShares, &v.CommissionMaxRate,
 		&v.CommissionMaxChangeRate, &v.CommissionUpdateTime, &v.MinSelfDelegation,
