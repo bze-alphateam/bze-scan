@@ -97,7 +97,7 @@ const HALTED_DEF: NavDef = {
   label: "Halted denoms",
   modules: ["tradebin"],
   description:
-    "Halted by governance: no trading, swaps, new pools or fee payment; cancel, remove liquidity and transfers still work. A proposal halts a denom and another lifts the halt.",
+    "Halted by governance or the guardian (an emergency address set by governance): no trading, swaps, new pools or fee payment; cancel, remove liquidity and transfers still work. Only a governance proposal lifts the halt.",
   see: { label: "the proposals", href: "/proposals" },
 };
 

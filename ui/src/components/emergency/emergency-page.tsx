@@ -229,7 +229,7 @@ function Sections({ e, avgBlockMs }: { e: Emergency; avgBlockMs: number | null }
   if (e.automation_paused) {
     sections.push(
       <Section key="automation" title="Fee conversion and burning paused" testId="emergency-automation">
-        <Text color="fg.muted">Collected fees are not converted and burned until governance or the emergency key resumes it. Nothing else is affected.</Text>
+        <Text color="fg.muted">Collected fees are not converted and burned until governance resumes it. Nothing else is affected.</Text>
       </Section>,
     );
   } else normal.push("Fee conversion and burning");

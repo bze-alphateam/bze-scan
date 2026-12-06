@@ -412,7 +412,7 @@ export function eventLine(e: TokenEvent, t: Pick<Token, "admin" | "exponent" | "
     case "pool_created":
       return { text: "Liquidity pool created on the DEX", party: null };
     case "halted":
-      return { text: "Halted on the DEX by governance", party: null };
+      return { text: "Halted on the DEX", party: null };
     case "unhalted":
       return { text: "Trading resumed on the DEX", party: null };
     default:
