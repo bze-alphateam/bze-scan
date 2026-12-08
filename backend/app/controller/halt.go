@@ -29,7 +29,8 @@ func NewHaltController(live LiveHaltReader, names ValidatorNames) *HaltControlle
 
 // Live serves GET /api/v1/upgrades/live: while the chain is halted for a
 // software upgrade, the votes of the round consensus waits in, member by
-// member; {"halted": false} otherwise. A stall that is not an upgrade's
+// member (nobody, before the validators restart); {"halted": false}
+// otherwise. A stall that is not an upgrade's
 // halt is never reported here (the status endpoint says the explorer is
 // behind).
 func (h *HaltController) Live(c *echo.Context) error {

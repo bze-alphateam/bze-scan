@@ -267,6 +267,8 @@ func TestWatchIgnoresVotesOfAnotherHeightOrSet(t *testing.T) {
 	assert.Equal(t, []string{"AAAA -", "BBBB -", "CCCC -", "DDDD -"}, store.recovery(planHeight))
 	u, _ := store.upgrade(planHeight)
 	assert.False(t, u.Watched)
+	_, ok := e.watch.Live()
+	assert.True(t, ok, "stopped just short of the halt height: shown, nobody back")
 
 	// Index 1 printed with D's address, index 9 outside the set, a vote
 	// at another height, and an entry that is not a vote: only A counts.
