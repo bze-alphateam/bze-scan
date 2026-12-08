@@ -268,7 +268,7 @@ func TestWatchIgnoresVotesOfAnotherHeightOrSet(t *testing.T) {
 	u, _ := store.upgrade(planHeight)
 	assert.False(t, u.Watched)
 	_, ok := e.watch.Live()
-	assert.True(t, ok, "stopped just short of the halt height: shown, nobody back")
+	assert.False(t, ok, "the node at U-1 deciding U may be any outage")
 
 	// Index 1 printed with D's address, index 9 outside the set, a vote
 	// at another height, and an entry that is not a vote: only A counts.
@@ -461,6 +461,22 @@ func TestWatchShowsTheHaltBeforeAnybodyRestarts(t *testing.T) {
 			assert.Equal(t, []string{"AAAA halt_vote 10:03:00", "BBBB -", "CCCC -", "DDDD -"}, store.recovery(planHeight))
 			u, _ = store.upgrade(planHeight)
 			assert.True(t, u.Watched)
+		})
+	}
+}
+
+// With block U saved, only consensus at U is the halt waiting for the
+// restart: any other height below U+1 (0 included) shows nothing.
+func TestWatchShowsNothingForAnotherConsensusHeight(t *testing.T) {
+	for _, height := range []int64{0, planHeight - 1} {
+		t.Run(fmt.Sprint(height), func(t *testing.T) {
+			n := &fakeWatchNode{}
+			n.halted(planHeight, base)
+			n.consensus = node.ConsensusState{Height: height}
+			e := startWatch(t, pendingStore(), n)
+			e.step(t, base)
+			_, ok := e.watch.Live()
+			assert.False(t, ok)
 		})
 	}
 }

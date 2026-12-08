@@ -56,9 +56,10 @@ type WatchConfig struct {
 // Watch polls the local node during an upgrade's halt and records the
 // validators that vote at U+1, the first poll that sees each.
 //
-// A node still on the old binary keeps consensus at U (it stopped while
-// executing it): the halt is published with nobody back, and nothing is
-// recorded (the upgrade is not marked watched) until consensus is at U+1.
+// A node still on the old binary has block U and keeps consensus at U (it
+// stopped while executing it): the halt is published with nobody back, and
+// nothing is recorded (the upgrade is not marked watched) until consensus is
+// at U+1. A node stuck at U−1 may be any outage: nothing is published there.
 //
 // It is armed for a pending upgrade at U when the node's latest block is
 // U−1 or U (the node has not replayed block U on the new binary yet, or
@@ -221,14 +222,14 @@ func (w *Watch) poll(ctx context.Context) {
 		w.warned["unparsed"] = true
 		lg.WithField("example", cs.Unparsed[0]).Warn("halt watch: /consensus_state entries that are not votes, skipped (logged once)")
 	}
-	if cs.Height < u.HaltHeight() {
-		// The old binary stopped executing U and consensus stays there until
-		// the validators restart: the chain is halted, nobody is back yet.
+	if st.LatestBlockHeight == u.Height && cs.Height == u.Height {
+		// The old binary saved block U and stopped executing it: consensus
+		// stays there until the validators restart, nobody is back yet.
 		// Nothing is recorded, the votes of U say nothing about the restart.
 		w.snapshot(u, 0, st.LatestBlockTime, at, nil, nil)
 		return
 	}
-	if cs.Height > u.HaltHeight() {
+	if cs.Height != u.HaltHeight() {
 		return
 	}
 	earliest := map[int]node.RoundVote{}
