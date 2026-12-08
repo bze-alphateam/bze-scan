@@ -392,3 +392,73 @@ func TestWatchArmsForAnEmergencyHalt(t *testing.T) {
 	_, ok = e.watch.Live()
 	assert.False(t, ok)
 }
+
+// Until the validators restart, consensus stays at U: the halt shows with
+// nobody back, its votes at U count for nothing, and it stays shown while
+// the node is down for the binary swap.
+func TestWatchShowsTheHaltBeforeAnybodyRestarts(t *testing.T) {
+	for _, plan := range []upgrades.Upgrade{
+		{Height: planHeight, ProposalID: ptr(int64(48)), Name: "v9.0.0", Kind: upgrades.KindGovernance},
+		{Height: planHeight, Name: "emergency-halt-100", Kind: upgrades.KindEmergency,
+			Reason: "exploit under way", ScheduledBy: "bze1guardian"},
+	} {
+		t.Run(plan.Kind, func(t *testing.T) {
+			store := newMemStore(99)
+			store.planned = []upgrades.Upgrade{plan}
+			require.NoError(t, store.Discover(context.Background()))
+			n := &fakeWatchNode{}
+			e := startWatch(t, store, n)
+
+			vote, ok := node.ParseVote(fakenode.Vote(0, consA, planHeight, base))
+			require.True(t, ok)
+			n.halted(planHeight, base)
+			n.consensus = node.ConsensusState{Height: planHeight, Round: 3, Votes: []node.RoundVote{vote}}
+			e.step(t, base)
+
+			stuck := func(checkedAt time.Time) {
+				t.Helper()
+				l, ok := e.watch.Live()
+				require.True(t, ok)
+				assert.Equal(t, plan.Kind, l.Kind)
+				assert.Equal(t, plan.Name, l.Name)
+				assert.Equal(t, plan.Reason, l.Reason)
+				assert.Equal(t, int32(0), l.Round, "no round at U+1 yet")
+				assert.Equal(t, base.Add(-10*time.Minute), l.HaltedSince)
+				assert.Equal(t, checkedAt, l.CheckedAt)
+				require.Len(t, l.Members, len(set))
+				for _, m := range l.Members {
+					assert.False(t, m.Back || m.Prevote || m.Precommit, m.ConsensusAddress)
+				}
+			}
+			stuck(base)
+			assert.Equal(t, []string{"AAAA -", "BBBB -", "CCCC -", "DDDD -"}, store.recovery(planHeight))
+			u, _ := store.upgrade(planHeight)
+			assert.False(t, u.Watched, "no vote of the halt seen yet")
+
+			// The node goes down for the swap: the last snapshot stays.
+			n.mu.Lock()
+			n.consErr = errDown
+			n.mu.Unlock()
+			e.step(t, base.Add(time.Minute))
+			stuck(base)
+			n.mu.Lock()
+			n.statusErr = errDown
+			n.mu.Unlock()
+			e.step(t, base.Add(2*time.Minute))
+			stuck(base)
+
+			// Restarted: consensus moves to U+1 and A votes.
+			n.mu.Lock()
+			n.statusErr = nil
+			n.mu.Unlock()
+			n.votes(map[int]time.Time{0: base.Add(170 * time.Second)})
+			e.step(t, base.Add(3*time.Minute))
+			l, ok := e.watch.Live()
+			require.True(t, ok)
+			assert.True(t, l.Members[0].Back)
+			assert.Equal(t, []string{"AAAA halt_vote 10:03:00", "BBBB -", "CCCC -", "DDDD -"}, store.recovery(planHeight))
+			u, _ = store.upgrade(planHeight)
+			assert.True(t, u.Watched)
+		})
+	}
+}

@@ -56,12 +56,16 @@ type WatchConfig struct {
 // Watch polls the local node during an upgrade's halt and records the
 // validators that vote at U+1, the first poll that sees each.
 //
+// A node still on the old binary keeps consensus at U (it stopped while
+// executing it): the halt is published with nobody back, and nothing is
+// recorded (the upgrade is not marked watched) until consensus is at U+1.
+//
 // It is armed for a pending upgrade at U when the node's latest block is
 // U−1 or U (the node has not replayed block U on the new binary yet, or
 // has) and older than HaltedAfter, and disarmed once the node is past U.
 // While the node is unavailable (Cosmovisor swapping the binaries) it keeps
-// polling at the same pace and records nothing. It never fails: Run returns
-// when ctx is done.
+// polling at the same pace, records nothing and keeps the last snapshot. It
+// never fails: Run returns when ctx is done.
 type Watch struct {
 	deps WatchDeps
 	cfg  WatchConfig
@@ -88,7 +92,7 @@ type Live struct {
 	Kind        string
 	Reason      string
 	ScheduledBy string
-	// Round is the consensus round at U+1.
+	// Round is the consensus round at U+1, 0 while consensus is still at U.
 	Round int32
 	// HaltedSince is the time of the node's latest block.
 	HaltedSince time.Time
@@ -110,7 +114,7 @@ type LiveMember struct {
 
 // Live returns a copy of the latest snapshot of the halt the watch is
 // armed for; false when the chain is not halted for an upgrade (or no
-// poll read its votes yet). No I/O.
+// poll read its consensus state yet). No I/O.
 func (w *Watch) Live() (Live, bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -217,7 +221,14 @@ func (w *Watch) poll(ctx context.Context) {
 		w.warned["unparsed"] = true
 		lg.WithField("example", cs.Unparsed[0]).Warn("halt watch: /consensus_state entries that are not votes, skipped (logged once)")
 	}
-	if cs.Height != u.HaltHeight() {
+	if cs.Height < u.HaltHeight() {
+		// The old binary stopped executing U and consensus stays there until
+		// the validators restart: the chain is halted, nobody is back yet.
+		// Nothing is recorded, the votes of U say nothing about the restart.
+		w.snapshot(u, 0, st.LatestBlockTime, at, nil, nil)
+		return
+	}
+	if cs.Height > u.HaltHeight() {
 		return
 	}
 	earliest := map[int]node.RoundVote{}
