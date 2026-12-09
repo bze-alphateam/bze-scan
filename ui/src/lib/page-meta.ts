@@ -7,9 +7,18 @@ export const SITE_NAME = "BZE Explorer";
 const SITE_DESCRIPTION =
   "Explore the BeeZee (BZE) network: blocks, transactions, accounts, validators, tokens, proposals and chain parameters, in plain words.";
 
-/** The share image every page carries (`public/images/og-image.png`, from the BeeZee app identity). */
+const OG_IMAGE_VERSION = process.env.OG_IMAGE_VERSION;
+if (!OG_IMAGE_VERSION) {
+  throw new Error("OG_IMAGE_VERSION is not set: next.config.ts derives it from the share image at build time");
+}
+
+/**
+ * The share image every page carries (`public/images/og-image.png`, from the
+ * BeeZee app identity). Its `?v=` is the file's content hash, set by
+ * next.config.ts, so link previews pick up a replaced image.
+ */
 export const OG_IMAGE = {
-  url: "/images/og-image.png",
+  url: `/images/og-image.png?v=${OG_IMAGE_VERSION}`,
   width: 1200,
   height: 630,
   alt: "BZE Explorer: blocks, transactions and validators, in plain words.",
