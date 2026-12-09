@@ -111,8 +111,10 @@ type mockNode struct {
 	resultsErr   map[int64]error
 	resultsCalls map[int64]int
 	statusCalls  int
-	badBlocks    map[int64]bool
-	calls        map[int64]int
+	// statusFailsAt fails the n-th /status call (from 1).
+	statusFailsAt map[int]bool
+	badBlocks     map[int64]bool
+	calls         map[int64]int
 	// seen lists the commits the node answers next for a height, oldest
 	// first; the last one repeats. A height without one is canonical with
 	// three signers.
@@ -129,7 +131,7 @@ type commitAnswer struct {
 
 func newMockNode(tip int64) *mockNode {
 	return &mockNode{
-		tip: tip, blockErrs: map[int64][]error{}, resultsErr: map[int64]error{}, resultsCalls: map[int64]int{}, badBlocks: map[int64]bool{}, calls: map[int64]int{}, downAt: map[int64]int{},
+		tip: tip, blockErrs: map[int64][]error{}, resultsErr: map[int64]error{}, resultsCalls: map[int64]int{}, statusFailsAt: map[int]bool{}, badBlocks: map[int64]bool{}, calls: map[int64]int{}, downAt: map[int64]int{},
 		seen: map[int64][]commitAnswer{}, commitCalls: map[int64]int{},
 	}
 }
@@ -177,6 +179,9 @@ func (n *mockNode) Status(context.Context) (*node.Status, []byte, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.statusCalls++
+	if n.statusFailsAt[n.statusCalls] {
+		return nil, nil, fmt.Errorf("status: %w: connection refused", node.ErrUnavailable)
+	}
 	if n.statusErr != nil {
 		return nil, nil, n.statusErr
 	}
@@ -781,6 +786,24 @@ func TestFailingTipIsRecordedOnceTheChainMovesPastIt(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 3, f.attempts)
 	assert.Equal(t, 6, n.resultsCallsAt(100))
+}
+
+// When the /status check after the attempts at the tip fails, the node is
+// down after all: the session ends and nothing is recorded.
+func TestTipCheckFindingTheNodeDownRecordsNoFailure(t *testing.T) {
+	n := newMockNode(100)
+	n.failResults(100, errors.New("could not find results for height #100"))
+	n.statusFailsAt[2] = true // the pass's /status answers, the check does not
+	h := run(t, newMockListener(), n, &fakeClock{}, 99, 50)
+
+	h.listener.next(t)
+	h.listener.next(t) // the session ended and the indexer reconnected
+	require.Eventually(t, func() bool { return n.statusCallCount() >= 4 }, 5*time.Second, time.Millisecond,
+		"the pass after the reconnect reached its own check")
+	_, failed := h.store.failure(100)
+	assert.False(t, failed)
+	assert.Equal(t, int64(99), h.store.cursorAt())
+	assert.Equal(t, 6, n.resultsCallsAt(100), "the same height again after the reconnect")
 }
 
 func TestShutdownBetweenAttemptsRecordsNoFailure(t *testing.T) {
