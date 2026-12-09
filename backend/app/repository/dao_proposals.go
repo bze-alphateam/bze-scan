@@ -50,6 +50,22 @@ type DaoProposal struct {
 	DepositAmount      *string
 	CancelledHeight    *int64
 	CleanedHeight      *int64
+	// Settles are the proposal's settles, oldest first. Only DaoProposal
+	// reads them; the lists leave them nil.
+	Settles []DaoProposalSettle
+}
+
+// DaoProposalSettle is an explorer.dao_proposal_settles row: one settle of a
+// proposal (first settle, retry or expiry).
+type DaoProposalSettle struct {
+	Height int64
+	// TxHash is nil at block level.
+	TxHash         *string
+	Time           time.Time
+	Status         string
+	Executed       *bool
+	ExecutionError *string
+	ExpeditedEarly bool
 }
 
 const daoProposalCols = `p.id, p.dao_id, d.name, d.type, p.proposer, lp.name, lp.kind, p.title, p.summary, p.msgs,
@@ -194,7 +210,31 @@ func (r *Explorer) DaoProposal(ctx context.Context, id int64) (*DaoProposal, int
 	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM explorer.dao_votes WHERE proposal_id = $1`, id).Scan(&votes); err != nil {
 		return nil, 0, fmt.Errorf("dao proposal %d votes: %w", id, err)
 	}
+	if p.Settles, err = r.daoProposalSettles(ctx, id); err != nil {
+		return nil, 0, err
+	}
 	return &p, votes, nil
+}
+
+// daoProposalSettles returns the settles of proposal id, oldest first (a
+// block-level one after the block's transactions); empty when it was never
+// settled.
+func (r *Explorer) daoProposalSettles(ctx context.Context, id int64) ([]DaoProposalSettle, error) {
+	rows, err := r.db.Query(ctx, `SELECT height, tx_hash, time, status, executed, execution_error, expedited_early
+		FROM explorer.dao_proposal_settles WHERE proposal_id = $1
+		ORDER BY height, COALESCE(NULLIF(tx_index, -1), 2147483647), msg_index, seq`, id)
+	if err != nil {
+		return nil, fmt.Errorf("dao proposal %d settles: %w", id, err)
+	}
+	settles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DaoProposalSettle, error) {
+		var s DaoProposalSettle
+		err := row.Scan(&s.Height, &s.TxHash, &s.Time, &s.Status, &s.Executed, &s.ExecutionError, &s.ExpeditedEarly)
+		return s, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("dao proposal %d settles: %w", id, err)
+	}
+	return settles, nil
 }
 
 // DaoVote is a dao_votes row with its effective weight: the ballot's weight

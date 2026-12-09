@@ -87,6 +87,7 @@ func TestMigrationSetLoadsInOrder(t *testing.T) {
 		"dao_app_filters",
 		"dao_open_proposals_index",
 		"emergency_nested_actions",
+		"dao_proposal_settles",
 	}, idents)
 }
 
@@ -161,7 +162,7 @@ func TestPartitionedTablesMatchTheSQL(t *testing.T) {
 // TestDownMigrationsDropWhatUpCreates checks that every table an up file
 // creates is dropped by its down file.
 func TestDownMigrationsDropWhatUpCreates(t *testing.T) {
-	for _, base := range []string{"000003_history_tables", "000004_state_tables", "000005_operational", "000023_pool_swaps", "000024_candles", "000034_daos", "000035_dao_proposals", "000036_dao_app_filters"} {
+	for _, base := range []string{"000003_history_tables", "000004_state_tables", "000005_operational", "000023_pool_swaps", "000024_candles", "000034_daos", "000035_dao_proposals", "000036_dao_app_filters", "000039_dao_proposal_settles"} {
 		all, _ := createdTables(t, base+".up.sql")
 		down := readMigration(t, base+".down.sql")
 		for _, table := range all {

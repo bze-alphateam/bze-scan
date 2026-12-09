@@ -105,6 +105,25 @@ type DaoProposal struct {
 	VotesCount         int64              `json:"votes_count"`
 	WeightDenom        *WeightDenom       `json:"weight_denom"`
 	Checks             *DaoProposalChecks `json:"checks"`
+	// Settles are every settle of the proposal (first settle, retries,
+	// expiry), oldest first; empty when it was never settled. The
+	// settled_* and executed fields above are the latest one's.
+	Settles []DaoProposalSettle `json:"settles"`
+}
+
+// DaoProposalSettle is one settle of a proposal: the status it produced
+// (rejected, executed, execution_failed or expired), the outcome of its run
+// of the messages (null when it ran nothing: rejected, expired) and its
+// error (null unless the run failed).
+type DaoProposalSettle struct {
+	Height int64 `json:"height"`
+	// TxHash is null for a settle governance ran at block level.
+	TxHash         *string   `json:"tx_hash"`
+	Time           time.Time `json:"time"`
+	Status         string    `json:"status"`
+	Executed       *bool     `json:"executed"`
+	ExecutionError *string   `json:"execution_error"`
+	ExpeditedEarly bool      `json:"expedited_early"`
 }
 
 // NewDaoProposal builds the detail of p at now. voting_ended is the chain's
@@ -119,6 +138,11 @@ func NewDaoProposal(p repository.DaoProposal, votes int64, weight *WeightDenom, 
 		ExpeditedEarly: p.ExpeditedEarly, Executed: p.Executed, ExecutionError: p.ExecutionError,
 		DepositRefunded: p.DepositRefunded, DepositDestination: p.DepositDestination, DepositAmount: p.DepositAmount,
 		CancelledHeight: p.CancelledHeight, CleanedHeight: p.CleanedHeight, VotesCount: votes, WeightDenom: weight,
+		Settles: make([]DaoProposalSettle, 0, len(p.Settles)),
+	}
+	for _, s := range p.Settles {
+		out.Settles = append(out.Settles, DaoProposalSettle{Height: s.Height, TxHash: s.TxHash, Time: s.Time.UTC(),
+			Status: s.Status, Executed: s.Executed, ExecutionError: s.ExecutionError, ExpeditedEarly: s.ExpeditedEarly})
 	}
 	if p.DaoID != nil && p.DaoName != nil && p.DaoType != nil {
 		out.Dao = &DaoRef{ID: *p.DaoID, Name: *p.DaoName, Type: *p.DaoType}
