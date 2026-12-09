@@ -897,6 +897,14 @@ Runs inside `serve` unless `INDEXER_ENABLED=false`. One per database.
   next pass resumes at the same height. So a node restart, even in the
   middle of a catch-up, never turns into recorded failures. A node that
   answers `/status` but not a height is a failed attempt at that height.
+- The node's tip is never recorded. When the three attempts fail at a height
+  that is not below the node's `latest_block_height` (checked with one more
+  `/status` call), the pass ends without recording it or moving the cursor,
+  and the next notification resumes at it. This is a chain halt: with an
+  `x/upgrade` plan the node has stored block U but the application never
+  finished it, so `/block_results?height=U` fails until validators restart
+  on the new binary and the chain moves on. A height that keeps failing is
+  recorded on the first pass after the node has gone past it.
 - Seen vs canonical commits. A height is usually indexed while it is the
   node's tip, and then `/commit` answers the node's *seen* commit
   (`"canonical": false`): only the precommits that arrived before the node
