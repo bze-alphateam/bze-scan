@@ -138,6 +138,89 @@ func latestOr(column string) string {
 		ELSE COALESCE(p.` + column + `, EXCLUDED.` + column + `) END`
 }
 
+// daoSettleRow is the JSON shape of the dao_proposal_settles upsert.
+type daoSettleRow struct {
+	ProposalID     int64     `json:"proposal_id"`
+	Height         int64     `json:"height"`
+	TxIndex        int       `json:"tx_index"`
+	MsgIndex       int       `json:"msg_index"`
+	Seq            int       `json:"seq"`
+	TxHash         *string   `json:"tx_hash"`
+	Time           time.Time `json:"time"`
+	Status         string    `json:"status"`
+	Executed       *bool     `json:"executed"`
+	ExecutionError *string   `json:"execution_error"`
+	ExpeditedEarly bool      `json:"expedited_early"`
+}
+
+// daoSettlesSQL keeps one row per settle. A settle is the same whatever the
+// order it is indexed in, so its row is written once and a reindex only
+// rewrites it when it differs.
+const daoSettlesSQL = `INSERT INTO explorer.dao_proposal_settles AS s (proposal_id, height, tx_index, msg_index, seq,
+		tx_hash, time, status, executed, execution_error, expedited_early)
+	SELECT r.proposal_id, r.height, r.tx_index, r.msg_index, r.seq, r.tx_hash, r.time, r.status, r.executed,
+	       r.execution_error, r.expedited_early
+	  FROM jsonb_to_recordset($1::jsonb) AS r(proposal_id bigint, height bigint, tx_index integer, msg_index integer,
+	       seq integer, tx_hash text, time timestamptz, status text, executed boolean, execution_error text,
+	       expedited_early boolean)
+	 ORDER BY r.proposal_id, r.height, r.tx_index, r.msg_index, r.seq
+	ON CONFLICT (proposal_id, height, tx_index, msg_index, seq) DO UPDATE SET
+		tx_hash = EXCLUDED.tx_hash, time = EXCLUDED.time, status = EXCLUDED.status, executed = EXCLUDED.executed,
+		execution_error = EXCLUDED.execution_error, expedited_early = EXCLUDED.expedited_early
+	WHERE (s.tx_hash, s.time, s.status, s.executed, s.execution_error, s.expedited_early) IS DISTINCT FROM
+	      (EXCLUDED.tx_hash, EXCLUDED.time, EXCLUDED.status, EXCLUDED.executed, EXCLUDED.execution_error,
+	       EXCLUDED.expedited_early)`
+
+// daoSettleRows returns one row per settle of outcomes (cancels left out),
+// each with its own facts: unlike the dao_proposals merge, an expiry keeps
+// no earlier run's outcome. seq is the settle's rank among the proposal's
+// settles in its message, as the migration's backfill numbers them; the
+// same event given twice (a flush holding a height twice) is one row.
+func daoSettleRows(outcomes []transform.DaoProposalOutcome) []daoSettleRow {
+	type event struct {
+		id   int64
+		pos  [4]int64
+		hash string
+	}
+	type place struct {
+		id, height        int64
+		txIndex, msgIndex int
+	}
+	sorted := slices.Clone(outcomes)
+	slices.SortStableFunc(sorted, func(a, b transform.DaoProposalOutcome) int {
+		return slices.Compare(outcomePos(a), outcomePos(b))
+	})
+	seen := map[event]bool{}
+	ranks := map[place]int{}
+	var out []daoSettleRow
+	for _, o := range sorted {
+		if o.Cancelled {
+			continue
+		}
+		ev := event{id: o.ID, pos: [4]int64(outcomePos(o)), hash: o.TxHash}
+		if seen[ev] {
+			continue
+		}
+		seen[ev] = true
+		at := place{id: o.ID, height: o.Height, txIndex: o.TxIndex, msgIndex: o.MsgIndex}
+		row := daoSettleRow{
+			ProposalID: o.ID, Height: o.Height, TxIndex: o.TxIndex, MsgIndex: o.MsgIndex, Seq: ranks[at],
+			TxHash: nullIfEmpty(o.TxHash), Time: o.Time, Status: o.Status, Executed: o.Executed,
+			ExpeditedEarly: o.ExpeditedEarly,
+		}
+		ranks[at]++
+		if o.Executed != nil {
+			row.ExecutionError = nullIfEmpty(o.ExecutionError)
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b daoSettleRow) int {
+		return cmp.Or(cmp.Compare(a.ProposalID, b.ProposalID), cmp.Compare(a.Height, b.Height),
+			cmp.Compare(a.TxIndex, b.TxIndex), cmp.Compare(a.MsgIndex, b.MsgIndex), cmp.Compare(a.Seq, b.Seq))
+	})
+	return out
+}
+
 // daoDepositRow is the JSON shape of the deposit releases upsert.
 type daoDepositRow struct {
 	ID          int64  `json:"id"`
@@ -233,8 +316,8 @@ type daoBallotReductionRow struct {
 
 // daoProposalStatements returns the DAO proposal writes of ents: the
 // submissions, the status changes (after them, so a proposal submitted and
-// settled in one flush ends settled), the deposits and cleanups, then the
-// ballots.
+// settled in one flush ends settled) and every settle, the deposits and
+// cleanups, then the ballots.
 func daoProposalStatements(top int64, ents *transform.Entities, mode Mode) ([]statement, error) {
 	if len(ents.DaoProposals) == 0 && len(ents.DaoProposalOutcomes) == 0 && len(ents.DaoProposalDeposits) == 0 &&
 		len(ents.DaoProposalsCleaned) == 0 && len(ents.DaoVotes) == 0 && len(ents.DaoBallotReductions) == 0 {
@@ -269,6 +352,7 @@ func daoProposalStatements(top int64, ents *transform.Entities, mode Mode) ([]st
 		}
 		outcomes = append(outcomes, row)
 	}
+	settles := daoSettleRows(ents.DaoProposalOutcomes)
 	deposits := make([]daoDepositRow, 0, len(ents.DaoProposalDeposits))
 	for _, d := range lastPerID(ents.DaoProposalDeposits, func(d transform.DaoProposalDeposit) int64 { return d.ID }) {
 		deposits = append(deposits, daoDepositRow{ID: d.ID, Refunded: d.Refunded, Destination: d.Destination, Amount: d.Amount})
@@ -297,6 +381,9 @@ func daoProposalStatements(top int64, ents *transform.Entities, mode Mode) ([]st
 		func() ([]statement, error) { return plainStatements(top, "dao_proposals", daoProposalsSQL, proposals) },
 		func() ([]statement, error) {
 			return plainStatements(top, "dao_proposals outcomes", daoOutcomesSQL, outcomes)
+		},
+		func() ([]statement, error) {
+			return plainStatements(top, "dao_proposal_settles", daoSettlesSQL, settles)
 		},
 		func() ([]statement, error) {
 			return plainStatements(top, "dao_proposals deposits", daoDepositsSQL, deposits)

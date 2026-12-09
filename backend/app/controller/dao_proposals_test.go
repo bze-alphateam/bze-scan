@@ -243,6 +243,47 @@ func TestDaoProposalDetailWithoutPinnedConfigOrNode(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, get(t, daoProposalServer(f, nil), "/api/v1/dao-proposals/x").Code)
 }
 
+// The detail lists every settle, oldest first, as the repository read them;
+// a proposal never settled has an empty list, not null.
+func TestDaoProposalDetailListsEverySettle(t *testing.T) {
+	p := stakeProposal(9, "executed", proposalNow.Add(-time.Hour))
+	failedAt := time.Date(2026, 12, 1, 9, 0, 5, 0, time.FixedZone("x", 3600))
+	p.Settles = []repository.DaoProposalSettle{
+		{Height: 4555797, TxHash: sp("AA"), Time: failedAt, Status: "execution_failed", Executed: bp(false),
+			ExecutionError: sp("insufficient funds"), ExpeditedEarly: true},
+		{Height: 4555821, TxHash: sp("BB"), Time: time.Date(2026, 12, 1, 9, 2, 0, 0, time.UTC), Status: "executed",
+			Executed: bp(true)},
+		{Height: 4555900, Time: time.Date(2026, 12, 1, 9, 9, 0, 0, time.UTC), Status: "expired"},
+	}
+	open := stakeProposal(10, "voting", proposalNow.Add(time.Hour))
+	f := &fakeDaoProposals{proposals: []repository.DaoProposal{p, open}}
+	e := daoProposalServer(f, nil)
+
+	rec := get(t, e, "/api/v1/dao-proposals/9")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var raw struct {
+		Settles json.RawMessage `json:"settles"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.JSONEq(t, `[
+		{"height":4555797,"tx_hash":"AA","time":"2026-12-01T08:00:05Z","status":"execution_failed","executed":false,
+		 "execution_error":"insufficient funds","expedited_early":true},
+		{"height":4555821,"tx_hash":"BB","time":"2026-12-01T09:02:00Z","status":"executed","executed":true,
+		 "execution_error":null,"expedited_early":false},
+		{"height":4555900,"tx_hash":null,"time":"2026-12-01T09:09:00Z","status":"expired","executed":null,
+		 "execution_error":null,"expedited_early":false}
+	]`, string(raw.Settles), "oldest first, the time in UTC")
+
+	rec = get(t, e, "/api/v1/dao-proposals/10")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.JSONEq(t, `[]`, string(raw.Settles), "never settled: an empty list")
+
+	list := get(t, e, "/api/v1/dao-proposals")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	assert.NotContains(t, list.Body.String(), `"settles"`, "the lists do not change")
+}
+
 func TestDaoVotesPagedByEffectiveWeight(t *testing.T) {
 	f := &fakeDaoProposals{
 		proposals: []repository.DaoProposal{stakeProposal(9, "voting", proposalNow)},
