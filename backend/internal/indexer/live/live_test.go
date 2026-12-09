@@ -788,6 +788,32 @@ func TestFailingTipIsRecordedOnceTheChainMovesPastIt(t *testing.T) {
 	assert.Equal(t, 6, n.resultsCallsAt(100))
 }
 
+// A notification above the node's tip (the sink ahead of the node the
+// indexer reads): the heights above the tip are not recorded, and the next
+// notification indexes them once the node has them.
+func TestNotificationAboveTheNodesTipIsNotRecorded(t *testing.T) {
+	n := newMockNode(99)
+	aboveTip := fmt.Errorf("block: %w", node.ErrAboveTip)
+	n.failBlock(100, aboveTip, aboveTip, aboveTip)
+	h := run(t, newMockListener(), n, &fakeClock{}, 99, 50)
+	sub := h.listener.next(t)
+
+	sub.notify(100)
+	// The pass on connect, the notified pass and its check after the attempts.
+	require.Eventually(t, func() bool { return n.statusCallCount() == 3 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, 3, n.callsAt(100))
+	_, failed := h.store.failure(100)
+	assert.False(t, failed, "a height above the node's tip is not a failure")
+	assert.Equal(t, int64(99), h.store.cursorAt())
+	assert.Empty(t, h.store.writtenHeights())
+
+	n.setTip(101)
+	sub.notify(101)
+	h.waitWritten(t, 100, 101)
+	_, failed = h.store.failure(100)
+	assert.False(t, failed)
+}
+
 // When the /status check after the attempts at the tip fails, the node is
 // down after all: the session ends and nothing is recorded.
 func TestTipCheckFindingTheNodeDownRecordsNoFailure(t *testing.T) {
