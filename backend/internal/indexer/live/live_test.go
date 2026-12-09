@@ -751,8 +751,10 @@ func TestHaltedTipIsNotRecordedAndIndexedOnceTheChainMovesOn(t *testing.T) {
 	// sink, say) starts the next pass only once that one has ended.
 	require.Eventually(t, func() bool { return n.resultsCallsAt(u) == 3 }, 5*time.Second, time.Millisecond)
 	sub.notify(u)
-	require.Eventually(t, func() bool { return n.resultsCallsAt(u) == 6 }, 5*time.Second, time.Millisecond,
-		"the next pass resumes at the halted height")
+	// Each pass: its /status and the check after the three attempts.
+	require.Eventually(t, func() bool { return n.statusCallCount() == 4 }, 5*time.Second, time.Millisecond,
+		"the next pass resumes at the halted height and ends there")
+	assert.Equal(t, 6, n.resultsCallsAt(u))
 	_, failed := h.store.failure(u)
 	assert.False(t, failed, "a height the node has not finished is not a failure")
 	assert.Equal(t, int64(u-1), h.store.cursorAt(), "the cursor stays below the halted height")
