@@ -157,3 +157,65 @@ func TestMigrationDaoProposalSettlesBackfill(t *testing.T) {
 	require.NoError(t, writer.NewBatchWriter(pool).Write(context.Background(), settleScenario(t), writer.ModeUpdate))
 	assert.Equal(t, written, e.settleRows(t))
 }
+
+// rebackfill writes blocks through the writer, then takes migration 000039
+// down and up again and requires the backfill to rebuild the same rows,
+// hashes and times included. It returns the rows.
+func rebackfill(t *testing.T, blocks []*transform.Entities) []string {
+	t.Helper()
+	e := newSyncEnv(t)
+	writeDaoBlocks(t, daoPool(t, e), blocks...)
+	full := func() []string {
+		return queryStrings(t, e.db, `SELECT concat_ws(' ', proposal_id, height, tx_index, msg_index, seq, status,
+			COALESCE(executed::int::text, '-'), COALESCE(execution_error, '-'), expedited_early::int, COALESCE(tx_hash, '-'),
+			to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')) FROM explorer.dao_proposal_settles`)
+	}
+	written := full()
+	_, err := openMigrator(t, e.url).Down(stepsBefore(t, 39))
+	require.NoError(t, err)
+	migrateUp(t, e.url)
+	assert.Equal(t, written, full(), "the backfill gives the writer's rows")
+	return e.settleRows(t)
+}
+
+// A status the event gives by number, as a JSON number or a numeric string,
+// maps to the same lower-case name in the writer and in the backfill.
+func TestSettlesBackfillReadsANumericStatus(t *testing.T) {
+	const h = int64(25_810_000)
+	settled := func(id, status string) node.Event {
+		return rawDaoEvent("bze.dao.EventProposalSettled", "0", "id", q(id), "status", status, "yes", q("9"),
+			"no", q("0"), "abstain", q("0"), "denominator", q("10"), "expedited_early", "false")
+	}
+	ran := func(id string, ok bool, reason string) node.Event {
+		return rawDaoEvent("bze.dao.EventProposalExecuted", "0", "id", q(id), "success", fmt.Sprint(ok), "error", q(reason))
+	}
+	settle := func(id uint64) []sdk.Msg {
+		return []sdk.Msg{&daotypes.MsgSettleProposal{Sender: daoAdmin, ProposalId: id}}
+	}
+	rows := rebackfill(t, []*transform.Entities{
+		daoTxBlock(t, h, settle(80), [][]node.Event{{ran("80", false, "boom"), settled("80", "3")}}), // a JSON number
+		daoTxBlock(t, h+1, settle(81), [][]node.Event{{ran("81", true, ""), settled("81", q("2"))}}), // a numeric string
+		daoTxBlock(t, h+2, settle(82), [][]node.Event{{settled("82", "1")}}),
+	})
+	assert.Equal(t, []string{
+		fmt.Sprintf("80 %d 0 0 0 execution_failed 0 boom 0 0", h),
+		fmt.Sprintf("81 %d 0 0 0 executed 1 - 0 0", h+1),
+		fmt.Sprintf("82 %d 0 0 0 rejected - - 0 0", h+2),
+	}, rows)
+}
+
+// The lowest DAO record of the index is a block-level settle: no DAO
+// message, DAO event or proposal height lies below it, so only the
+// block_events part of the backfill's bound reaches it.
+func TestSettlesBackfillReachesALowestBlockLevelSettle(t *testing.T) {
+	const h = int64(25_820_000)
+	rows := rebackfill(t, []*transform.Entities{
+		daoTxBlock(t, h, nil, nil, daoSettledEvents("70", "EXECUTION_FAILED", "9", "10", boolPtr(false), false)...),
+		daoTxBlock(t, h+5, []sdk.Msg{&daotypes.MsgSettleProposal{Sender: daoAdmin, ProposalId: 70}},
+			[][]node.Event{daoSettledEvents("70", "EXECUTED", "9", "10", boolPtr(true), false)}),
+	})
+	assert.Equal(t, []string{
+		fmt.Sprintf("70 %d -1 -1 0 execution_failed 0 insufficient funds 0 1", h),
+		fmt.Sprintf("70 %d 0 0 0 executed 1 - 0 0", h+5),
+	}, rows)
+}
