@@ -1793,8 +1793,12 @@ so their history comes from the events (migration 000035,
   the last `EventProposalExecuted` of the proposal in the same message since
   its previous settle there, `expedited_early` only when true). Past
   proposals therefore get every settle, not only the latest. It reads only
-  the heights from the first indexed DAO event or proposal up, so a
-  database without DAO data (before chain v8.3.0) reads nothing.
+  the heights from the lowest indexed DAO record up (a DAO event, a
+  proposal's known heights, a `MsgCreateDao`/`MsgSubmitProposal`/
+  `MsgSettleProposal` message, a block-level proposal event), so a database
+  without DAO data (before chain v8.3.0) reads nothing. The one settle it
+  cannot see is a nested one (in an authz `MsgExec`) lying below every other
+  DAO record of the index; a reindex of its height writes it.
 - `explorer.dao_votes`, each voter's latest ballot, forward-only by
   (height, tx_index, msg_index) like `proposal_votes`.
 - `explorer.dao_ballot_reductions` (partitioned by height), one row per

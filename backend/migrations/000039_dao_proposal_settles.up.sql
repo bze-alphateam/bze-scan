@@ -37,12 +37,20 @@ CREATE TABLE explorer.dao_proposal_settles (
 -- status is the event's ProposalStatus by name or number; the run is the
 -- last EventProposalExecuted of the proposal in the same message since its
 -- previous settle there; expedited_early only when true. Only the heights
--- from the first DAO event or proposal on are read (none before chain
--- v8.3.0).
+-- from the lowest indexed DAO record on are read (none before chain v8.3.0):
+-- a DAO event, a proposal's known heights, a DAO creation, submission or
+-- settle message, a block-level proposal event. Each is an index read. A
+-- proposal's row alone is not enough: it holds the latest settle, and an
+-- earlier one can sit below it when the submission is not indexed.
 WITH bound AS (
   SELECT LEAST((SELECT min(height) FROM explorer.dao_events),
                (SELECT min(LEAST(submit_height, status_height, settled_height, cancelled_height, cleaned_height))
-                  FROM explorer.dao_proposals)) AS lo
+                  FROM explorer.dao_proposals),
+               (SELECT min(height) FROM explorer.messages
+                 WHERE type_url IN ('/bze.dao.MsgCreateDao', '/bze.dao.MsgSubmitProposal', '/bze.dao.MsgSettleProposal')),
+               (SELECT min(height) FROM explorer.block_events
+                 WHERE type IN ('bze.dao.EventProposalSubmitted', 'bze.dao.EventProposalSettled',
+                                'bze.dao.EventProposalExecuted'))) AS lo
 ),
 ev AS (
   SELECT m.height, m.tx_index, m.msg_index, x.i AS pos, x.e->>'type' AS type, x.e->'attrs' AS attrs,
