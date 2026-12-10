@@ -35,6 +35,9 @@ const (
 	// NotifyChannel is the channel trg_notify_block notifies on, with the
 	// block height as the payload.
 	NotifyChannel = "explorer_block"
+	// stepsLockKey is the session advisory lock the post-migration steps run
+	// under, one `up` at a time.
+	stepsLockKey int64 = 0x627a6573636e5374 // "bzescnSt"
 )
 
 // ErrSinkSchemaMissing is returned when the database has no public.blocks,
@@ -140,7 +143,8 @@ type UpResult struct {
 
 // Up applies every pending migration, then runs the post-migration steps. It
 // is idempotent: a second run applies nothing and the steps change nothing.
-// golang-migrate's advisory lock serialises concurrent runs.
+// golang-migrate's advisory lock serialises concurrent migrations and the
+// steps run under an advisory lock of their own (stepsLockKey).
 func (mg *Migrator) Up(ctx context.Context) (UpResult, error) {
 	res := UpResult{Applied: true}
 	if err := mg.m.Up(); err != nil {
@@ -160,6 +164,21 @@ func (mg *Migrator) Up(ctx context.Context) (UpResult, error) {
 		return UpResult{}, fmt.Errorf("open pool for post-migration steps: %w", err)
 	}
 	defer pool.Close()
+	// golang-migrate's lock is released once the migrations are applied, so
+	// the steps take their own: two `up` runs at once (parallel test packages
+	// on one database) must not build the same index side by side. The lock
+	// belongs to one held connection's session; the steps use the others.
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		return UpResult{}, fmt.Errorf("acquire connection for the post-migration lock: %w", err)
+	}
+	defer lockConn.Release()
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1)`, stepsLockKey); err != nil {
+		return UpResult{}, fmt.Errorf("take the post-migration lock: %w", err)
+	}
+	defer func() {
+		_, _ = lockConn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, stepsLockKey)
+	}()
 	for _, step := range append(slices.Clone(postMigrate), mg.steps...) {
 		if err := step.Run(ctx, pool); err != nil {
 			return UpResult{}, fmt.Errorf("post-migration step %s: %w", step.Name, err)

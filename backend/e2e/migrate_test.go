@@ -463,7 +463,7 @@ func TestOrderRefundIndexIsBuiltPerPartition(t *testing.T) {
 
 	valid, attached, partitions, built := refundIndexState(t, db)
 	assert.True(t, valid)
-	assert.Equal(t, 50, partitions)
+	assert.Equal(t, int(migrations.PartitionsUpTo/migrations.PartitionSize)+1, partitions)
 	assert.Equal(t, partitions, attached)
 	assert.Len(t, built, partitions, "each partition's index is the one the step built concurrently")
 	assert.Contains(t, built, "block_events_p000025_order_refund_idx")
@@ -499,36 +499,64 @@ func TestOrderRefundIndexKeepsAnIndexAlreadyBuilt(t *testing.T) {
 		AND indexname = 'idx_block_events_order_outcome'`))
 }
 
-// An interrupted build resumes at the next migrate up: the partitions already
-// indexed keep their index, an invalid parent index is replaced, and the rest
-// of the partitions get theirs.
-func TestOrderRefundIndexResumesAnInterruptedBuild(t *testing.T) {
+// An interrupted CREATE INDEX CONCURRENTLY leaves an invalid index behind; the
+// next migrate up drops it and builds the partition's index again, and the
+// parent index ends valid with every partition attached.
+func TestOrderRefundIndexReplacesAnInvalidPartitionIndex(t *testing.T) {
 	dbURL := freshDatabase(t, true)
 	db := connect(t, dbURL)
 	migrateUp(t, dbURL)
 
 	_, err := db.Exec(`DROP INDEX explorer.idx_block_events_order_refund`)
 	require.NoError(t, err)
-	_, err = db.Exec(`CREATE INDEX block_events_p000003_order_refund_idx
+	// Two refunds with the same key make a unique concurrent build fail,
+	// which leaves the index it started, invalid, under the step's name.
+	_, err = db.Exec(`INSERT INTO explorer.block_events (height, seq, type, attrs) VALUES
+		(3000001, 1, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}'),
+		(3000001, 2, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE UNIQUE INDEX CONCURRENTLY block_events_p000003_order_refund_idx
 		ON explorer.block_events_p000003 ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
 		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
-	require.NoError(t, err)
-	var kept int64
-	require.NoError(t, db.QueryRow(`SELECT 'explorer.block_events_p000003_order_refund_idx'::regclass::oid::bigint`).Scan(&kept))
-	// ON ONLY leaves the parent index invalid until every partition is attached.
-	_, err = db.Exec(`CREATE INDEX idx_block_events_order_refund
-		ON ONLY explorer.block_events ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
-		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
-	require.NoError(t, err)
+	require.Error(t, err)
+	var invalid bool
+	require.NoError(t, db.QueryRow(`SELECT NOT indisvalid FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&invalid))
+	require.True(t, invalid)
 
 	migrateUp(t, dbURL)
 	valid, attached, partitions, built := refundIndexState(t, db)
 	assert.True(t, valid)
 	assert.Equal(t, partitions, attached)
 	assert.Len(t, built, partitions)
-	var after int64
-	require.NoError(t, db.QueryRow(`SELECT 'explorer.block_events_p000003_order_refund_idx'::regclass::oid::bigint`).Scan(&after))
-	assert.Equal(t, kept, after, "the partition already indexed is not built again")
+	var validNow, unique bool
+	require.NoError(t, db.QueryRow(`SELECT indisvalid, indisunique FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&validNow, &unique))
+	assert.True(t, validNow)
+	assert.False(t, unique, "the invalid index was dropped and built again")
+}
+
+// Two migrate up runs at once on one database both succeed: the
+// post-migration steps run one run at a time, so neither builds the refund
+// index next to the other.
+func TestMigrateUpRunsConcurrently(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	// Opened one after the other: Open creates the version schema and table,
+	// which concurrent CREATE ... IF NOT EXISTS statements may race on.
+	mgs := []*migrations.Migrator{openMigrator(t, dbURL), openMigrator(t, dbURL)}
+	errs := make(chan error, len(mgs))
+	for _, mg := range mgs {
+		go func() {
+			_, err := mg.Up(context.Background())
+			errs <- err
+		}()
+	}
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+	valid, attached, partitions, _ := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
 }
 
 // Migration 000033 adds the factory token settings to denoms; the down
