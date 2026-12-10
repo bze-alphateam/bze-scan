@@ -456,6 +456,7 @@ const SENTENCES: Record<string, Sentence> = {
       MsgCancelProposal: "Cancelled a DAO proposal",
       MsgSettleProposal: "Settled a DAO proposal",
       MsgCleanupProposal: "Cleaned up a DAO proposal",
+      MsgCleanupTopUpRecords: "Cleaned up old DAO voting records",
     };
     const name = firstType(row, ...Object.keys(words));
     return [name ? words[name] : "A DAO proposal changed"];

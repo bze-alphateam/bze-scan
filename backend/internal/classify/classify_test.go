@@ -188,6 +188,7 @@ func TestBZEBlockEventsAreTheChainsBlockLevelEmitters(t *testing.T) {
 		"bze.dao.EventProposalExecuted",                // gov-executed DAO message
 		"bze.dao.EventProposalSettled",                 // gov-executed DAO message
 		"bze.dao.EventProposalSubmitted",               // gov-executed DAO message
+		"bze.dao.EventTopUpRecordsCleaned",             // gov-executed DAO message
 		"bze.dao.EventVote",                            // gov-executed DAO message
 		"bze.epochs.EpochEndEvent",                     // BeginBlock
 		"bze.epochs.EpochStartEvent",                   // BeginBlock
@@ -244,6 +245,7 @@ func TestV830MessageKinds(t *testing.T) {
 		"/bze.dao.MsgCancelProposal":            "dao_proposal",
 		"/bze.dao.MsgSettleProposal":            "dao_proposal",
 		"/bze.dao.MsgCleanupProposal":           "dao_proposal",
+		"/bze.dao.MsgCleanupTopUpRecords":       "dao_proposal",
 		"/bze.dao.MsgAdminExecute":              "dao_admin_execute",
 		"/bze.dao.MsgNominateAdmin":             "dao_admin",
 		"/bze.dao.MsgAcceptAdminNomination":     "dao_admin",

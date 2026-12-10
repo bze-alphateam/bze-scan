@@ -115,6 +115,7 @@ const TITLES: Record<string, string> = {
   "dao-settle-proposal-failed": "Settled DAO proposal #12 · passed, but its actions failed",
   "dao-cancel-proposal": "Cancelled DAO proposal #12",
   "dao-cleanup-proposal": "Cleaned up DAO proposal #12",
+  "dao-cleanup-top-up-records": "Cleaned up old DAO voting records",
   "dao-admin-execute": "Ran 2 actions as DAO #3",
   "dao-nominate-admin": "Nominated bze1m3k…9ds4 as admin of DAO #3",
   "dao-accept-admin-nomination": "Accepted the admin role of DAO #3",

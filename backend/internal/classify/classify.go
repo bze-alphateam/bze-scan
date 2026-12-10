@@ -238,6 +238,8 @@ var messages = []MessageKind{
 	msg("/bze.dao.MsgCancelProposal", "dao_proposal", Governance, Governance, ""),
 	msg("/bze.dao.MsgSettleProposal", "dao_proposal", Governance, Governance, ""),
 	msg("/bze.dao.MsgCleanupProposal", "dao_proposal", Governance, Governance, ""),
+	// Permissionless clean-up of the top-up records no open proposal reads.
+	msg("/bze.dao.MsgCleanupTopUpRecords", "dao_proposal", Governance, Governance, ""),
 	msg("/bze.dao.MsgAdminExecute", "dao_admin_execute", Governance, Governance, ""),
 	msg("/bze.dao.MsgNominateAdmin", "dao_admin", Governance, Governance, ""),
 	msg("/bze.dao.MsgAcceptAdminNomination", "dao_admin", Governance, Governance, ""),
@@ -436,6 +438,7 @@ var blockEvents = []BlockEventKind{
 	event("bze.dao.EventProposalSettled", "dao_proposal", Governance),
 	event("bze.dao.EventProposalExecuted", "dao_proposal", Governance),
 	event("bze.dao.EventProposalCleaned", "dao_proposal", Governance),
+	event("bze.dao.EventTopUpRecordsCleaned", "dao_proposal", Governance),
 	event("bze.dao.EventDaoConfigUpdated", "dao_update", Governance),
 	event("bze.dao.EventDaoMetadataUpdated", "dao_update", Governance),
 	event("bze.dao.EventDaoElectorateUpdated", "dao_update", Governance),

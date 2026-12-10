@@ -1,0 +1,13 @@
+{
+  "type_url": "/bze.dao.MsgCleanupTopUpRecords",
+  "sender": "bze18uf09nx6tnyaalrruegljgwgfz88vyeq5k9zhw",
+  "module": "dao",
+  "body": {
+    "sender": "bze18uf09nx6tnyaalrruegljgwgfz88vyeq5k9zhw",
+    "source": "sr/4",
+    "address": "bze1m3kq7xzx2c0w6wyd5ys8xhzm8wxdq0p9fz9ds4",
+    "start_height": "26010000",
+    "limit": "100"
+  },
+  "events": []
+}
