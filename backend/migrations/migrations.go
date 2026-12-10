@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	migratepgx "github.com/golang-migrate/migrate/v4/database/pgx/v5"
@@ -173,8 +174,8 @@ func (mg *Migrator) Up(ctx context.Context) (UpResult, error) {
 		return UpResult{}, fmt.Errorf("acquire connection for the post-migration lock: %w", err)
 	}
 	defer lockConn.Release()
-	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1)`, stepsLockKey); err != nil {
-		return UpResult{}, fmt.Errorf("take the post-migration lock: %w", err)
+	if err := lockSteps(ctx, lockConn); err != nil {
+		return UpResult{}, err
 	}
 	defer func() {
 		_, _ = lockConn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, stepsLockKey)
@@ -186,6 +187,32 @@ func (mg *Migrator) Up(ctx context.Context) (UpResult, error) {
 		res.Steps = append(res.Steps, step.Name)
 	}
 	return res, nil
+}
+
+// stepsLockRetry is how long a run waits before it tries the post-migration
+// lock again.
+const stepsLockRetry = 500 * time.Millisecond
+
+// lockSteps takes the post-migration lock on conn. It polls with
+// pg_try_advisory_lock instead of waiting in pg_advisory_lock: a statement
+// left waiting for the lock would hold a snapshot, and the CREATE INDEX
+// CONCURRENTLY of the run holding the lock waits for every older snapshot to
+// end, so the two would wait on each other forever.
+func lockSteps(ctx context.Context, conn *pgxpool.Conn) error {
+	for {
+		var locked bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, stepsLockKey).Scan(&locked); err != nil {
+			return fmt.Errorf("take the post-migration lock: %w", err)
+		}
+		if locked {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("take the post-migration lock: %w", ctx.Err())
+		case <-time.After(stepsLockRetry):
+		}
+	}
 }
 
 // Down reverts the last n applied migrations (n >= 1) and returns the
