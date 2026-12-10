@@ -225,7 +225,7 @@ const cleanupTopUps = renderer({
           { label: "Cleaned by", value: <Account address={str(msg, "sender")} ctx={ctx} /> },
           { label: "Voter source", value: sourceWords(str(msg, "source")) },
           { label: "Account", value: address ? <Account address={address} ctx={ctx} /> : null },
-          { label: "From height", value: str(msg, "start_height") },
+          { label: "Scan started at height", value: str(msg, "start_height") },
         ]}
       />
     );

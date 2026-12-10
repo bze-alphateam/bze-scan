@@ -30,6 +30,19 @@ function show(name: string, context = ctx) {
 }
 
 describe("DAO messages", () => {
+  it("names the voter source of a top-up record cleanup", () => {
+    show("dao-cleanup-top-up-records");
+    expect(screen.getByText("Staking reward #4")).toBeInTheDocument();
+    expect(screen.getByText("Scan started at height")).toBeInTheDocument();
+    expect(screen.getByText("26010000")).toBeInTheDocument();
+
+    const msg = fixture("dao-cleanup-top-up-records");
+    const r = rendererFor(msg.type_url);
+    const tokenSource = { ...msg, body: { ...msg.body, source: `dr/${HONEY}` } };
+    renderWithProviders(<r.Body msg={tokenSource} ctx={ctx} />);
+    expect(screen.getByText(`Token rewards of ${HONEY}`)).toBeInTheDocument();
+  });
+
   it("renders the nested actions of an admin execution through the registry", () => {
     show("dao-admin-execute");
     const inner = screen.getAllByTestId("nested-message");
