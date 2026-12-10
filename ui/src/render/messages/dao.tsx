@@ -206,6 +206,32 @@ const cleanup = renderer({
   Body: ({ msg, ctx }: BodyProps) => <Fields rows={[{ label: "Cleaned by", value: <Account address={str(msg, "sender")} ctx={ctx} /> }]} />,
 });
 
+/** A stake DAO's voter source as the chain writes it: `sr/{id}` or `dr/{denom}`. */
+function sourceWords(source: string | null): string | null {
+  if (!source) return null;
+  if (source.startsWith("sr/")) return `Staking reward #${source.slice(3)}`;
+  if (source.startsWith("dr/")) return `Token rewards of ${source.slice(3)}`;
+  return source;
+}
+
+const cleanupTopUps = renderer({
+  category: "governance",
+  title: () => "Cleaned up old DAO voting records",
+  Body: ({ msg, ctx }: BodyProps) => {
+    const address = str(msg, "address");
+    return (
+      <Fields
+        rows={[
+          { label: "Cleaned by", value: <Account address={str(msg, "sender")} ctx={ctx} /> },
+          { label: "Voter source", value: sourceWords(str(msg, "source")) },
+          { label: "Account", value: address ? <Account address={address} ctx={ctx} /> : null },
+          { label: "From height", value: str(msg, "start_height") },
+        ]}
+      />
+    );
+  },
+});
+
 /**
  * The events of the nested messages: all of them for a single nested message,
  * none for several (the events of the transaction are not tagged per nested
@@ -354,6 +380,7 @@ export const daoRenderers: Record<string, MessageRenderer> = under("/bze.dao.", 
   MsgSettleProposal: settle,
   MsgCancelProposal: cancel,
   MsgCleanupProposal: cleanup,
+  MsgCleanupTopUpRecords: cleanupTopUps,
   MsgAdminExecute: adminExecute,
   MsgNominateAdmin: nominateAdmin,
   MsgAcceptAdminNomination: acceptAdmin,

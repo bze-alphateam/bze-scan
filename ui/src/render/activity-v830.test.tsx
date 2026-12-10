@@ -40,6 +40,7 @@ describe("activity sentences of chain v8.3.0", () => {
     ["dao_proposal", ["/bze.dao.MsgCancelProposal"], "Cancelled a DAO proposal"],
     ["dao_proposal", ["/bze.dao.MsgSettleProposal"], "Settled a DAO proposal"],
     ["dao_proposal", ["/bze.dao.MsgCleanupProposal"], "Cleaned up a DAO proposal"],
+    ["dao_proposal", ["/bze.dao.MsgCleanupTopUpRecords"], "Cleaned up old DAO voting records"],
     ["dao_proposal", [], "A DAO proposal changed"],
     ["dao_vote", [], "Voted on a DAO proposal"],
     ["dao_admin_execute", [], "Ran actions as a DAO"],
