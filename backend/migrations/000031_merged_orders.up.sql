@@ -12,10 +12,10 @@ ALTER TABLE explorer.orders
 
 -- The refunds a transaction reads from the block events: the ones keyed by a
 -- queue message id (chain v8.3.0 pre-release builds) and the upgrade block's,
--- which name the old queue message in order_id. Replaces
--- idx_block_events_order_outcome (migration 000022), which also served the
--- skipped-cancel and failure events that no network ever emitted.
-CREATE INDEX idx_block_events_order_refund
-  ON explorer.block_events ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
-  WHERE type = 'bze.tradebin.OrderMessageRefundedEvent';
-DROP INDEX explorer.idx_block_events_order_outcome;
+-- which name the old queue message in order_id. The index,
+-- idx_block_events_order_refund, is not built here: a migration runs in one
+-- transaction, where CREATE INDEX CONCURRENTLY is refused, and a plain build
+-- would block every write to block_events for as long as it reads the table.
+-- The post-migration step order_refund_index builds it partition by partition
+-- without blocking writes, then drops idx_block_events_order_outcome
+-- (migration 000022), which it replaces.

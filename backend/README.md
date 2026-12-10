@@ -833,6 +833,16 @@ bze-scan migrate version    # print the current version (0 when none)
   own transaction (a migration file runs in one), then deletes the row; an
   interrupted run resumes at the next `up`, and once the row is gone the
   step reads nothing.
+  `order_refund_index` (after `params_v830`) builds
+  `idx_block_events_order_refund` of migration 000031 without blocking the
+  writes to `block_events`: a partitioned table cannot be indexed
+  `CONCURRENTLY` and a migration runs in one transaction, so each partition
+  gets `<partition>_order_refund_idx` with `CREATE INDEX CONCURRENTLY`, then
+  the index on `block_events` is created and attaches them (no build). An
+  invalid index an interrupted build left is dropped and built again, so the
+  next `up` resumes; once the index is valid the step only drops
+  `idx_block_events_order_outcome` (migration 000022), which it replaces. A
+  database where migration 000031 already built the index keeps it.
   The fifth, `swaps`, is `trades.CatchUp` (`internal/trades`; given to
   `migrations.Open` by its callers, since it writes through the writer,
   which imports `migrations`): it numbers the stored trades from the cursor
@@ -1495,7 +1505,8 @@ treats a settled fill as final). The v8.3.0 upgrade block refunds what was
 still queued with a block-level `OrderMessageRefundedEvent` whose `order_id`
 is the queue message id. It is kept only as a `block_events` row (index
 `idx_block_events_order_refund` on `COALESCE(attrs->>'message_id',
-attrs->>'order_id')` and height, migration 000031, which replaced
+attrs->>'order_id')` and height, migration 000031, built by the
+post-migration step `order_refund_index`, which replaced
 `idx_block_events_order_outcome` of migration 000022) and linked to the
 transaction when it is read: an event belongs to the transaction's order
 message with its message id at or below the event's height when no later

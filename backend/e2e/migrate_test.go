@@ -186,7 +186,7 @@ func TestMigrateUpBuildsTheExplorerSchema(t *testing.T) {
 	db := connect(t, dbURL)
 
 	res := migrateUp(t, dbURL)
-	assert.Equal(t, migrations.UpResult{Version: latestVersion, Applied: true, Steps: []string{"partitions", "classification", "labels", "message_events", "params_v830", "swaps", "candles"}}, res)
+	assert.Equal(t, migrations.UpResult{Version: latestVersion, Applied: true, Steps: []string{"partitions", "classification", "labels", "message_events", "params_v830", "order_refund_index", "swaps", "candles"}}, res)
 
 	var version int64
 	var dirty bool
@@ -432,6 +432,131 @@ func TestMigrationMergedOrders(t *testing.T) {
 	migrateUp(t, dbURL)
 	assert.Equal(t, []string{"added_amount", "merged_from"}, cols())
 	assert.Equal(t, []string{"idx_block_events_order_refund"}, indexes())
+}
+
+// refundIndexState is the state of idx_block_events_order_refund: whether it
+// is valid, how many block_events partitions have an index attached to it,
+// how many partitions there are, and the names of the attached indexes the
+// post-migration step built (<partition>_order_refund_idx).
+func refundIndexState(t *testing.T, db *sql.DB) (valid bool, attached, partitions int, built []string) {
+	t.Helper()
+	require.NoError(t, db.QueryRow(`SELECT indisvalid FROM pg_index
+		WHERE indexrelid = 'explorer.idx_block_events_order_refund'::regclass`).Scan(&valid))
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_inherits
+		WHERE inhparent = 'explorer.idx_block_events_order_refund'::regclass`).Scan(&attached))
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_inherits
+		WHERE inhparent = 'explorer.block_events'::regclass`).Scan(&partitions))
+	built = queryStrings(t, db, `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+		WHERE i.inhparent = 'explorer.idx_block_events_order_refund'::regclass AND c.relname LIKE '%_order_refund_idx'`)
+	return valid, attached, partitions, built
+}
+
+// The post-migration step order_refund_index builds the refund index of
+// migration 000031 partition by partition (CREATE INDEX CONCURRENTLY), so it
+// never blocks the writes to block_events: every partition gets its own
+// index, the parent index attaches them all and is valid, and the old index
+// of migration 000022 is gone.
+func TestOrderRefundIndexIsBuiltPerPartition(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, int(migrations.PartitionsUpTo/migrations.PartitionSize)+1, partitions)
+	assert.Equal(t, partitions, attached)
+	assert.Len(t, built, partitions, "each partition's index is the one the step built concurrently")
+	assert.Contains(t, built, "block_events_p000025_order_refund_idx")
+	assert.Empty(t, queryStrings(t, db, `SELECT indexname FROM pg_indexes WHERE schemaname = 'explorer'
+		AND indexname = 'idx_block_events_order_outcome'`))
+}
+
+// A database whose migration 000031 built the refund index itself (the
+// release before this step) keeps it: the step builds nothing more and only
+// drops the old index if it is still there.
+func TestOrderRefundIndexKeepsAnIndexAlreadyBuilt(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	_, err := db.Exec(`DROP INDEX explorer.idx_block_events_order_refund`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE INDEX idx_block_events_order_refund
+		ON explorer.block_events ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE INDEX idx_block_events_order_outcome ON explorer.block_events ((attrs->>'message_id'), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.NoError(t, err)
+
+	res := migrateUp(t, dbURL)
+	assert.Contains(t, res.Steps, "order_refund_index")
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
+	assert.Empty(t, built, "no second index next to the one migration 000031 built")
+	assert.Empty(t, queryStrings(t, db, `SELECT indexname FROM pg_indexes WHERE schemaname = 'explorer'
+		AND indexname = 'idx_block_events_order_outcome'`))
+}
+
+// An interrupted CREATE INDEX CONCURRENTLY leaves an invalid index behind; the
+// next migrate up drops it and builds the partition's index again, and the
+// parent index ends valid with every partition attached.
+func TestOrderRefundIndexReplacesAnInvalidPartitionIndex(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	_, err := db.Exec(`DROP INDEX explorer.idx_block_events_order_refund`)
+	require.NoError(t, err)
+	// Two refunds with the same key make a unique concurrent build fail,
+	// which leaves the index it started, invalid, under the step's name.
+	_, err = db.Exec(`INSERT INTO explorer.block_events (height, seq, type, attrs) VALUES
+		(3000001, 1, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}'),
+		(3000001, 2, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE UNIQUE INDEX CONCURRENTLY block_events_p000003_order_refund_idx
+		ON explorer.block_events_p000003 ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.Error(t, err)
+	var invalid bool
+	require.NoError(t, db.QueryRow(`SELECT NOT indisvalid FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&invalid))
+	require.True(t, invalid)
+
+	migrateUp(t, dbURL)
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
+	assert.Len(t, built, partitions)
+	var validNow, unique bool
+	require.NoError(t, db.QueryRow(`SELECT indisvalid, indisunique FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&validNow, &unique))
+	assert.True(t, validNow)
+	assert.False(t, unique, "the invalid index was dropped and built again")
+}
+
+// Two migrate up runs at once on one database both succeed: the
+// post-migration steps run one run at a time, so neither builds the refund
+// index next to the other.
+func TestMigrateUpRunsConcurrently(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	// Opened one after the other: Open creates the version schema and table,
+	// which concurrent CREATE ... IF NOT EXISTS statements may race on.
+	mgs := []*migrations.Migrator{openMigrator(t, dbURL), openMigrator(t, dbURL)}
+	errs := make(chan error, len(mgs))
+	for _, mg := range mgs {
+		go func() {
+			_, err := mg.Up(context.Background())
+			errs <- err
+		}()
+	}
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+	valid, attached, partitions, _ := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
 }
 
 // Migration 000033 adds the factory token settings to denoms; the down
