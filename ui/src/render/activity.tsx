@@ -3,6 +3,7 @@ import BigNumber from "bignumber.js";
 import type { Activity, ActivityCategory, ActivityCounterparty, ActivityDetail, Balance, Coin, IbcTransfer } from "@/api/types";
 import type { ActionCategory } from "@/components/ui/action-card";
 import { formatAmount, shortAddress } from "@/lib/format";
+import { refusalText } from "@/render/ibc-refusal";
 import { coinText, humanise, parseCoins } from "@/render/messages/common";
 import { marketName, quoteAmount, splitMarket } from "@/render/messages/dex";
 import type { RenderContext } from "@/render/messages/types";
@@ -224,6 +225,43 @@ const amounts = (list: (Coin & Partial<Pick<Balance, "symbol" | "exponent">>)[],
 const firstType = (row: Activity, ...names: string[]): string | null =>
   row.msg_types.map((t) => t.split(".").pop() ?? t).find((n) => names.includes(n)) ?? null;
 
+/** The guardian messages only the emergency key can send (governance undoes them), by message name. */
+const EMERGENCY_ACTIONS = [
+  "MsgTightenRateLimit",
+  "MsgBlockDenom",
+  "MsgDisableMessages",
+  "MsgHaltTradingDenoms",
+  "MsgHaltChain",
+  "MsgPauseAutomation",
+  "MsgCloseChannel",
+];
+
+/** The block events a governance-run guardian message leaves, by the message they belong to. */
+const GUARDIAN_EVENTS: Record<string, string> = {
+  TightenRateLimitEvent: "MsgTightenRateLimit",
+  DenomBlockedEvent: "MsgBlockDenom",
+  DenomUnblockedEvent: "MsgUnblockDenom",
+  MessagesDisabledEvent: "MsgDisableMessages",
+  TradingDenomsHaltedEvent: "MsgHaltTradingDenoms",
+  ChainHaltScheduledEvent: "MsgHaltChain",
+  AutomationPausedEvent: "MsgPauseAutomation",
+  AutomationResumedEvent: "MsgResumeAutomation",
+  ChannelClosedEvent: "MsgCloseChannel",
+  ChannelReopenedEvent: "MsgReopenChannel",
+};
+
+/** The guardian message a row is about: its message type, else its block event. */
+function guardianAction(row: Activity): string | null {
+  const fromType = row.msg_types.map((t) => t.split(".").pop() ?? t).find((n) => n in EMERGENCY_NAMES);
+  if (fromType) return fromType;
+  const event = (row.details ?? []).map((d) => d.type.split(".").pop() ?? d.type).find((n) => n in GUARDIAN_EVENTS);
+  return event ? GUARDIAN_EVENTS[event] : null;
+}
+
+const EMERGENCY_NAMES: Record<string, true> = Object.fromEntries(
+  [...EMERGENCY_ACTIONS, "MsgUnblockDenom", "MsgResumeAutomation", "MsgReopenChannel"].map((n) => [n, true] as const),
+);
+
 const SENTENCES: Record<string, Sentence> = {
   send: by(
     (i) => withParty(i, "Sent to", "Sent tokens to several accounts"),
@@ -267,6 +305,11 @@ const SENTENCES: Record<string, Sentence> = {
     return [back.length ? `Unstaking completed · ${amounts(back, i.ctx)} back in your account` : "Unstaking completed · back in your account"];
   },
   redelegation_completed: () => ["Stake move completed"],
+  // The chain moved the coins by itself, outside any transaction: an upgrade's migration (chain v8.3.0).
+  chain_transfer: (i) =>
+    i.row.category === "sent"
+      ? withParty(i, "The chain moved this account's coins to", "The chain moved this account's coins")
+      : withParty(i, "The chain moved coins here from", "The chain moved coins into this account"),
   slashed: () => ["A validator was slashed"],
 
   proposal: () => ["Submitted a governance proposal"],
@@ -305,8 +348,9 @@ const SENTENCES: Record<string, Sentence> = {
   ibc_out: ({ ibc }) => [`Cross-chain transfer to ${otherChain(ibc) ?? "another chain"}`],
   ibc_in: (i) => {
     const chain = otherChain(i.ibc);
-    if (chain) return [`Cross-chain transfer from ${chain}`];
-    return withParty(i, "Cross-chain transfer from", "Cross-chain transfer from another chain");
+    const refused = i.ibc?.status === "rejected" ? refusalText(i.ibc.ack_error) : null;
+    const head = chain ? [`Cross-chain transfer from ${chain}`] : withParty(i, "Cross-chain transfer from", "Cross-chain transfer from another chain");
+    return refused ? [...head, `. ${refused}`] : head;
   },
   ibc_refund: ({ ibc }) => {
     const chain = otherChain(ibc);
@@ -316,7 +360,12 @@ const SENTENCES: Record<string, Sentence> = {
   ica: () => ["Used an interchain account"],
   relay: () => ["Relayed cross-chain packets"],
 
-  dex_order: () => ["Placed an order on the DEX"],
+  dex_order: (i) => {
+    // A create that merged into the owner's resting order carries the amend (chain v8.3.0).
+    const d = ownEvent(i.row, "bze.tradebin.OrderAmendedEvent", "owner", i.address);
+    const market = d ? attr(d, "market_id") : null;
+    return [market ? `Added to your order on ${marketName(market, i.ctx)}` : "Placed an order on the DEX"];
+  },
   dex_cancel: (i) => {
     const d = ownEvent(i.row, "bze.tradebin.OrderCanceledEvent", "owner", i.address);
     return [d ? `Order cancelled on ${marketName(attr(d, "market_id"), i.ctx)}` : "Cancelled an order"];
@@ -327,6 +376,14 @@ const SENTENCES: Record<string, Sentence> = {
     if (fills.length === 0) return ["Sent orders to fill on the DEX"];
     const more = fills.length - 1;
     return [`Order filled · ${fills[0]}${more > 0 ? ` + ${more} more` : ""}`];
+  },
+  dex_maker_fill: (i) => {
+    // The maker's resting order, filled by someone else's transaction (chain v8.3.0).
+    const fills = fillPhrases(i.row, i.address, i.ctx);
+    if (fills.length === 0) return withParty(i, "Your order was filled by", "Your order was filled");
+    const more = fills.length - 1;
+    const text = `Your order was filled · ${fills[0]}${more > 0 ? ` + ${more} more` : ""}`;
+    return i.party ? [text, " by ", i.party] : [text];
   },
   dex_order_saved: (i) => {
     const d = ownEvent(i.row, "bze.tradebin.OrderSavedEvent", "owner", i.address);
@@ -343,8 +400,6 @@ const SENTENCES: Record<string, Sentence> = {
     if (!d) return ["Refunded by the DEX"];
     return [back ? `Refunded · ${coinText(back, i.ctx)}${on}` : `Refund too small to send back${on}`];
   },
-  dex_cancel_skipped: () => ["Cancel skipped, the order was gone"],
-  dex_failed: () => ["The DEX could not process an order yet"],
   dex_swap: (i) => {
     if (i.losses.length && i.gains.length) return [`Swapped ${amounts(i.losses, i.ctx)} for ${amounts(i.gains, i.ctx)}`];
     return ["Swapped on the DEX"];
@@ -374,12 +429,77 @@ const SENTENCES: Record<string, Sentence> = {
   token_mint: (i) => [i.gains.length ? `Minted ${amounts(i.gains, i.ctx)}` : "Minted tokens"],
   token_burn: (i) => [i.losses.length ? `Burned ${amounts(i.losses, i.ctx)}` : "Burned tokens"],
   token_admin: by(
-    (i) => withParty(i, "Handed a token's admin to", "Changed a token's admin"),
+    (i) =>
+      firstType(i.row, "MsgDisableMinting")
+        ? ["Turned off minting of a token for good"]
+        : withParty(i, "Handed a token's admin to", "Changed a token's admin"),
     (i) => withParty(i, "Became a token's admin, from", "Became a token's admin"),
   ),
-  token_update: ({ row }) => [
-    firstType(row, "MsgSetDenomBranding") ? "Updated a token's branding" : "Updated a token's name, symbol and decimals",
-  ],
+  token_update: ({ row }) => {
+    const type = firstType(row, "MsgSetDenomBranding", "MsgSetDenomConfig");
+    if (type === "MsgSetDenomConfig") return ["Changed a token's community pool, transfer fee and gas surcharge"];
+    return [type ? "Updated a token's branding" : "Updated a token's name, symbol and decimals"];
+  },
+  // The txfeecollector forwards a token's fee coins to its community pool at the end of a block (chain v8.3.0).
+  community_pool_fee: (i) => {
+    const got = i.gains[0];
+    if (!got) return ["Received trading fees for a token's community pool"];
+    const symbol = got.symbol ?? i.ctx.denom(got.denom).symbol ?? got.denom;
+    return [`Received ${amounts(i.gains, i.ctx)} of trading fees for the ${symbol} community pool`];
+  },
+
+  // x/dao (chain v8.3.0).
+  dao_create: () => ["Created a DAO"],
+  dao_proposal: ({ row }) => {
+    const words: Record<string, string> = {
+      MsgSubmitProposal: "Proposed a change in a DAO",
+      MsgCancelProposal: "Cancelled a DAO proposal",
+      MsgSettleProposal: "Settled a DAO proposal",
+      MsgCleanupProposal: "Cleaned up a DAO proposal",
+      MsgCleanupTopUpRecords: "Cleaned up old DAO voting records",
+    };
+    const name = firstType(row, ...Object.keys(words));
+    return [name ? words[name] : "A DAO proposal changed"];
+  },
+  dao_vote: () => ["Voted on a DAO proposal"],
+  dao_admin_execute: () => ["Ran actions as a DAO"],
+  dao_admin: ({ row }) => {
+    const words: Record<string, string> = {
+      MsgNominateAdmin: "Nominated an admin of a DAO",
+      MsgAcceptAdminNomination: "Accepted the admin role of a DAO",
+      MsgWithdrawAdminNomination: "Withdrew a DAO admin nomination",
+    };
+    const name = firstType(row, ...Object.keys(words));
+    return [name ? words[name] : "A DAO's admin changed"];
+  },
+  dao_update: ({ row }) => {
+    const words: Record<string, string> = {
+      MsgUpdateDaoConfig: "Changed the rules of a DAO",
+      MsgUpdateMetadata: "Changed the name or description of a DAO",
+      MsgUpdateElectorate: "Changed the voters of a DAO",
+      MsgUpdateMembers: "Changed the members of a DAO",
+    };
+    const name = firstType(row, ...Object.keys(words));
+    return [name ? words[name] : "A DAO was changed"];
+  },
+
+  // The guardian's emergency powers and the governance messages that undo them (chain v8.3.0).
+  guardian: ({ row }) => {
+    const words: Record<string, string> = {
+      MsgTightenRateLimit: "Emergency: lowered an IBC limit",
+      MsgBlockDenom: "Emergency: blocked a token from crossing chains",
+      MsgDisableMessages: "Emergency: switched off some kinds of actions",
+      MsgHaltTradingDenoms: "Emergency: halted trading of tokens",
+      MsgHaltChain: "Emergency: scheduled a chain halt",
+      MsgPauseAutomation: "Emergency: paused fee conversion and burning",
+      MsgCloseChannel: "Emergency: closed a channel",
+      MsgUnblockDenom: "Unblocked a token for crossing chains",
+      MsgResumeAutomation: "Resumed fee conversion and burning",
+      MsgReopenChannel: "Reopened a channel",
+    };
+    const name = guardianAction(row);
+    return [name ? words[name] : "An emergency measure changed"];
+  },
 
   reward_join: (i) => [i.losses.length ? `Joined a reward program · ${amounts(i.losses, i.ctx)} locked` : "Joined a reward program"],
   reward_exit: () => ["Left a reward program"],
@@ -453,6 +573,7 @@ export function activityLine(
   const parts = (known ? SENTENCES[row.kind] : otherSentence)(input).filter((p) => p !== "");
   const chips: StatusChip[] = [];
   if (ibc) chips.push(ibcChip(ibc));
+  if (row.kind === "guardian" && EMERGENCY_ACTIONS.includes(guardianAction(row) ?? "")) chips.unshift({ label: "Emergency", palette: "orange" });
   if (!row.success) chips.push({ label: "Failed", palette: "red" });
   return { parts, chips, fallback: !known };
 }

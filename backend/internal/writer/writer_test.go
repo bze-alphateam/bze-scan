@@ -102,6 +102,8 @@ func (r *mockRows) Scan(dest ...any) error {
 			*d = r.rows[r.i][j].(int)
 		case *string:
 			*d = r.rows[r.i][j].(string)
+		case *time.Time:
+			*d = r.rows[r.i][j].(time.Time)
 		}
 	}
 	return nil
@@ -211,6 +213,8 @@ func sqlOf(tx *mockTx) []string {
 		switch {
 		case strings.Contains(s.sql, "ensure_partitions"):
 			out = append(out, "partitions")
+		case strings.Contains(s.sql, "DELETE FROM explorer.swaps"):
+			out = append(out, "stale swaps")
 		case strings.Contains(s.sql, "INSERT INTO explorer.transactions"):
 			out = append(out, "transactions")
 		case strings.Contains(s.sql, "INSERT INTO explorer.messages"):

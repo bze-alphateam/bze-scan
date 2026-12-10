@@ -55,7 +55,7 @@ test.describe("desktop header", () => {
     await page.goto("/");
     const header = page.getByRole("banner");
     const nav = header.getByRole("navigation", { name: "Explorer" });
-    await expect(nav.getByRole("link")).toHaveText(["Blocks", "Transactions", "Validators", "Tokens", "Proposals", "Parameters"]);
+    await expect(nav.getByRole("link")).toHaveText(["Blocks", "Transactions", "Validators", "Tokens", "Cross-chain", "Proposals", "DAOs", "Parameters"]);
     await expect(header.getByRole("combobox", { name: "Search the explorer" })).toBeVisible();
     await expect(header.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
     await expect(header.getByRole("button", { name: "Open menu" })).toBeHidden();
@@ -64,7 +64,7 @@ test.describe("desktop header", () => {
 
     await header.getByRole("button", { name: "Apps" }).click();
     await expect(page.getByRole("menuitem", { name: "DEX" })).toHaveAttribute("href", "https://dex.getbze.com");
-    await expect(page.getByRole("menuitem")).toHaveCount(7);
+    await expect(page.getByRole("menuitem")).toHaveCount(8);
     await expect(page.getByRole("menuitem", { name: "Burner" }).locator("img:visible")).toHaveAttribute("src", "/images/apps/burner/icon-small-on-dark.svg");
   });
 });

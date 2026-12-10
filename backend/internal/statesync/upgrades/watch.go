@@ -56,12 +56,17 @@ type WatchConfig struct {
 // Watch polls the local node during an upgrade's halt and records the
 // validators that vote at U+1, the first poll that sees each.
 //
+// A node still on the old binary has block U and keeps consensus at U (it
+// stopped while executing it): the halt is published with nobody back, and
+// nothing is recorded (the upgrade is not marked watched) until consensus is
+// at U+1. A node stuck at U−1 may be any outage: nothing is published there.
+//
 // It is armed for a pending upgrade at U when the node's latest block is
 // U−1 or U (the node has not replayed block U on the new binary yet, or
 // has) and older than HaltedAfter, and disarmed once the node is past U.
 // While the node is unavailable (Cosmovisor swapping the binaries) it keeps
-// polling at the same pace and records nothing. It never fails: Run returns
-// when ctx is done.
+// polling at the same pace, records nothing and keeps the last snapshot. It
+// never fails: Run returns when ctx is done.
 type Watch struct {
 	deps WatchDeps
 	cfg  WatchConfig
@@ -79,11 +84,16 @@ type Watch struct {
 // Live is what the watch saw at its latest poll of a halt: the votes of
 // the round consensus is in, member by member.
 type Live struct {
-	// Height is the plan height U, ProposalID and Name its proposal.
+	// Height is the plan height U, ProposalID (nil for an emergency
+	// halt) and Name its proposal's.
 	Height     int64
-	ProposalID int64
+	ProposalID *int64
 	Name       string
-	// Round is the consensus round at U+1.
+	// Kind, Reason and ScheduledBy are the upgrade's (Upgrade).
+	Kind        string
+	Reason      string
+	ScheduledBy string
+	// Round is the consensus round at U+1, 0 while consensus is still at U.
 	Round int32
 	// HaltedSince is the time of the node's latest block.
 	HaltedSince time.Time
@@ -105,7 +115,7 @@ type LiveMember struct {
 
 // Live returns a copy of the latest snapshot of the halt the watch is
 // armed for; false when the chain is not halted for an upgrade (or no
-// poll read its votes yet). No I/O.
+// poll read its consensus state yet). No I/O.
 func (w *Watch) Live() (Live, bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -212,6 +222,13 @@ func (w *Watch) poll(ctx context.Context) {
 		w.warned["unparsed"] = true
 		lg.WithField("example", cs.Unparsed[0]).Warn("halt watch: /consensus_state entries that are not votes, skipped (logged once)")
 	}
+	if st.LatestBlockHeight == u.Height && cs.Height == u.Height {
+		// The old binary saved block U and stopped executing it: consensus
+		// stays there until the validators restart, nobody is back yet.
+		// Nothing is recorded, the votes of U say nothing about the restart.
+		w.snapshot(u, 0, st.LatestBlockTime, at, nil, nil)
+		return
+	}
 	if cs.Height != u.HaltHeight() {
 		return
 	}
@@ -271,6 +288,7 @@ func (w *Watch) poll(ctx context.Context) {
 func (w *Watch) snapshot(u *Upgrade, round int32, since, at time.Time, earliest map[int]node.RoundVote, voted map[int]map[node.VoteType]bool) {
 	l := &Live{
 		Height: u.Height, ProposalID: u.ProposalID, Name: u.Name,
+		Kind: u.Kind, Reason: u.Reason, ScheduledBy: u.ScheduledBy,
 		Round: round, HaltedSince: since, CheckedAt: at,
 		Members: make([]LiveMember, len(w.members)),
 	}

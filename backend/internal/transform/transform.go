@@ -68,12 +68,37 @@ type Entities struct {
 	Orders        []Order
 	OrderFills    []OrderFill
 	OrderCancels  []OrderCancel
+	// OrderClosures are the order_closures rows of the heights' cancels and
+	// merges made by transactions (chain v8.3.0).
+	OrderClosures []OrderClosure
 	// Swaps are the swaps rows of the heights' liquidity-pool swaps; they
 	// and OrderFills carry the trades' ids.
 	Swaps []Swap
 	// IBCTransfers are the ibc_transfers rows of the heights' cross-chain
 	// transfers: sent, received, acknowledged or timed out.
 	IBCTransfers []IBCTransfer
+	// EmergencyHalts are the upgrades rows of kind emergency the heights'
+	// ChainHaltScheduledEvents schedule (chain v8.3.0).
+	EmergencyHalts []EmergencyHalt
+	// NestedEmergencyActions are the emergency_nested_actions rows of the
+	// emergency messages the heights' authz MsgExec and dao MsgAdminExecute
+	// ran (chain v8.3.0); an executed DAO proposal's are written by the
+	// writer's settle hook.
+	NestedEmergencyActions []NestedEmergencyAction
+	// Daos and DaoEvents are the daos rows of the heights' DAO creations and
+	// the dao_events rows of every DAO change (chain v8.3.0).
+	Daos      []DaoCreated
+	DaoEvents []DaoEvent
+	// DaoProposals, DaoProposalOutcomes, DaoProposalDeposits and
+	// DaoProposalsCleaned are the dao_proposals writes of the heights' DAO
+	// proposal events; DaoVotes and DaoBallotReductions their ballots
+	// (chain v8.3.0).
+	DaoProposals        []DaoProposal
+	DaoProposalOutcomes []DaoProposalOutcome
+	DaoProposalDeposits []DaoProposalDeposit
+	DaoProposalsCleaned []DaoProposalCleaned
+	DaoVotes            []DaoVote
+	DaoBallotReductions []DaoBallotReduction
 	// Dirty is the current state the heights changed, for the state sync.
 	// The live indexer publishes it after the write; the backfill ignores it.
 	Dirty statesync.Dirty
@@ -272,11 +297,15 @@ func (t *Transformer) Transform(in Input) (*Entities, error) {
 	if err := blockActivity(ents, b, in.Results.FinalizeBlockEvents); err != nil {
 		return nil, fmt.Errorf("transform %d: %w", h, err)
 	}
-	blockTokenEvents(ents, b, in.Results.FinalizeBlockEvents)
+	blockTokenEvents(t.log, ents, b, in.Results.FinalizeBlockEvents)
 	blockGovEvents(ents, b, in.Results.FinalizeBlockEvents)
+	emergencyHalts(ents, b, "", in.Results.FinalizeBlockEvents)
+	blockDaoEvents(ents, b, in.Results.FinalizeBlockEvents)
+	blockDaoProposalEvents(ents, b, in.Results.FinalizeBlockEvents)
 	var queue []queued
+	txFills := 0 // the transactions' fills so far, for their seqs
 	for i, raw := range in.Block.Txs {
-		if err := t.transaction(ents, &queue, b, i, raw, in.Results.TxsResults[i]); err != nil {
+		if err := t.transaction(ents, &queue, &txFills, b, i, raw, in.Results.TxsResults[i]); err != nil {
 			return nil, fmt.Errorf("transform %d: tx %d: %w", h, i, err)
 		}
 	}
@@ -292,7 +321,7 @@ func (t *Transformer) Transform(in Input) (*Entities, error) {
 // transaction appends the transactions row and the messages rows of the
 // transaction at index i, and to queue the order messages it enqueued
 // without a message id.
-func (t *Transformer) transaction(ents *Entities, queue *[]queued, b Block, i int, rawB64 string, res node.TxResult) error {
+func (t *Transformer) transaction(ents *Entities, queue *[]queued, txFills *int, b Block, i int, rawB64 string, res node.TxResult) error {
 	raw, err := base64.StdEncoding.DecodeString(rawB64)
 	if err != nil {
 		return fmt.Errorf("raw bytes: %w", err)
@@ -372,16 +401,22 @@ func (t *Transformer) transaction(ents *Entities, queue *[]queued, b Block, i in
 	byIndex := eventsByMsgIndex(res.Events)
 	if tx.Success {
 		txValidatorEvents(ents, b, i, decoded.Msgs, byIndex)
-		if err := txTokenEvents(ents, b, i, decoded.Msgs, byIndex); err != nil {
+		if err := txTokenEvents(t.log, ents, b, i, decoded.Msgs, byIndex); err != nil {
 			return err
 		}
 		txGovEvents(ents, b, i, tx.Hash, decoded.Msgs, byIndex)
 		txOrderMessages(ents, b, i, tx.Hash, decoded.Msgs, byIndex)
+		txOrders(ents, b, txFills, i, tx.Hash, len(decoded.Msgs), byIndex)
 		if err := txSwaps(ents, b, i, tx.Hash, len(decoded.Msgs), byIndex); err != nil {
 			return err
 		}
 		*queue = txQueued(*queue, tx.Hash, decoded.Msgs, byIndex)
 		txIBCTransfers(ents, b, i, tx.Hash, decoded.Msgs, byIndex, logger)
+		// Every event of the transaction: an authz MsgExec runs the halt too.
+		emergencyHalts(ents, b, tx.Hash, res.Events)
+		txNestedEmergency(ents, b, i, tx.Hash, decoded.Msgs)
+		txDaoEvents(ents, b, i, tx.Hash, decoded.Msgs, res.Events)
+		txDaoProposalEvents(ents, b, i, tx.Hash, decoded.Msgs, res.Events)
 	}
 	for j, m := range decoded.Msgs {
 		tx.MsgTypes = append(tx.MsgTypes, m.TypeURL)

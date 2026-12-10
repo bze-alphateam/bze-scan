@@ -35,6 +35,18 @@ const (
 	// refunded after a rejection or a timeout.
 	KindIBCIn     = "ibc_in"
 	KindIBCRefund = "ibc_refund"
+	// KindDexOrder is the row of a MsgCreateOrder.
+	KindDexOrder = "dex_order"
+	// KindChainTransfer is the block-level row of an account the chain
+	// moved coins out of by itself (a bank transfer at block level whose
+	// sender is no module account), and of the account it moved them to:
+	// an upgrade handler's migration (the v8.3.0 account migration), or a
+	// DAO's funds sent when governance runs its messages in the EndBlocker.
+	KindChainTransfer = "chain_transfer"
+	// KindDexMakerFill is the participant row of a maker whose resting
+	// order a transaction filled (chain v8.3.0 names the maker in the
+	// taker's transaction); its details are the fills.
+	KindDexMakerFill = "dex_maker_fill"
 )
 
 // Type URLs the activity rules single out.
@@ -128,7 +140,7 @@ var messages = []MessageKind{
 	msg("/cosmos.feegrant.v1beta1.MsgRevokeAllowance", "feegrant_revoke", Other, Other, "revoke_feegrant.grantee"),
 	msg("/cosmos.feegrant.v1beta1.MsgPruneAllowances", "feegrant_prune", Other, Other, ""),
 
-	// Groups (x/group is wired but unused on BeeZee).
+	// Groups (x/group left the chain at v8.3.0 and was unused on BeeZee; the codec still decodes it for the history).
 	msg("/cosmos.group.v1.MsgCreateGroup", KindGroup, Other, Other, ""),
 	msg("/cosmos.group.v1.MsgCreateGroupPolicy", KindGroup, Other, Other, ""),
 	msg("/cosmos.group.v1.MsgCreateGroupWithPolicy", KindGroup, Other, Other, ""),
@@ -165,6 +177,12 @@ var messages = []MessageKind{
 	msg("/ibc.core.client.v1.MsgCreateClient", KindRelay, Other, Other, ""),
 	msg("/ibc.core.client.v1.MsgUpgradeClient", KindRelay, Other, Other, ""),
 	msg("/ibc.core.client.v1.MsgSubmitMisbehaviour", KindRelay, Other, Other, ""),
+	// IBC v2 (ibc-go v10): relayed like their v1 counterparts.
+	msg("/ibc.core.channel.v2.MsgSendPacket", KindRelay, Other, CrossChain, ""),
+	msg("/ibc.core.channel.v2.MsgRecvPacket", KindRelay, Other, CrossChain, ""),
+	msg("/ibc.core.channel.v2.MsgAcknowledgement", KindRelay, Other, CrossChain, ""),
+	msg("/ibc.core.channel.v2.MsgTimeout", KindRelay, Other, CrossChain, ""),
+	msg("/ibc.core.client.v2.MsgRegisterCounterparty", KindRelay, Other, Other, ""),
 	msg("/ibc.core.connection.v1.MsgConnectionOpenInit", KindRelay, Other, Other, ""),
 	msg("/ibc.core.connection.v1.MsgConnectionOpenTry", KindRelay, Other, Other, ""),
 	msg("/ibc.core.connection.v1.MsgConnectionOpenAck", KindRelay, Other, Other, ""),
@@ -185,7 +203,7 @@ var messages = []MessageKind{
 	msg("/ibc.core.channel.v1.MsgPruneAcknowledgements", KindRelay, Other, Other, ""),
 
 	// bze.tradebin
-	msg("/bze.tradebin.MsgCreateOrder", "dex_order", DEX, DEX, ""),
+	msg("/bze.tradebin.MsgCreateOrder", KindDexOrder, DEX, DEX, ""),
 	msg("/bze.tradebin.MsgCancelOrder", "dex_cancel", DEX, DEX, ""),
 	msg("/bze.tradebin.MsgFillOrders", "dex_fill", DEX, DEX, ""),
 	msg("/bze.tradebin.MsgMultiSwap", "dex_swap", DEX, DEX, ""),
@@ -207,6 +225,38 @@ var messages = []MessageKind{
 	msg("/bze.tokenfactory.MsgChangeAdmin", "token_admin", Tokens, Tokens, ""),
 	msg("/bze.tokenfactory.MsgSetDenomMetadata", "token_update", Tokens, Tokens, ""),
 	msg("/bze.tokenfactory.MsgSetDenomBranding", "token_update", Tokens, Tokens, ""),
+	// Chain v8.3.0: the admin turns minting off for good, or sets the
+	// community pool and fees of the denom.
+	msg("/bze.tokenfactory.MsgDisableMinting", "token_admin", Tokens, Tokens, ""),
+	msg("/bze.tokenfactory.MsgSetDenomConfig", "token_update", Tokens, Tokens, ""),
+
+	// bze.dao (chain v8.3.0). The update messages are signed by the DAO
+	// account, through a proposal or its admin.
+	msg("/bze.dao.MsgCreateDao", "dao_create", Governance, Governance, ""),
+	msg("/bze.dao.MsgSubmitProposal", "dao_proposal", Governance, Governance, ""),
+	msg("/bze.dao.MsgVote", "dao_vote", Governance, Governance, ""),
+	msg("/bze.dao.MsgCancelProposal", "dao_proposal", Governance, Governance, ""),
+	msg("/bze.dao.MsgSettleProposal", "dao_proposal", Governance, Governance, ""),
+	msg("/bze.dao.MsgCleanupProposal", "dao_proposal", Governance, Governance, ""),
+	// Permissionless clean-up of the top-up records no open proposal reads.
+	msg("/bze.dao.MsgCleanupTopUpRecords", "dao_proposal", Governance, Governance, ""),
+	msg("/bze.dao.MsgAdminExecute", "dao_admin_execute", Governance, Governance, ""),
+	msg("/bze.dao.MsgNominateAdmin", "dao_admin", Governance, Governance, ""),
+	msg("/bze.dao.MsgAcceptAdminNomination", "dao_admin", Governance, Governance, ""),
+	msg("/bze.dao.MsgWithdrawAdminNomination", "dao_admin", Governance, Governance, ""),
+	msg("/bze.dao.MsgUpdateDaoConfig", "dao_update", Governance, Governance, ""),
+	msg("/bze.dao.MsgUpdateMetadata", "dao_update", Governance, Governance, ""),
+	msg("/bze.dao.MsgUpdateElectorate", "dao_update", Governance, Governance, ""),
+	msg("/bze.dao.MsgUpdateMembers", "dao_update", Governance, Governance, ""),
+
+	// bze.guardian (chain v8.3.0): emergency powers of the guardian or gov.
+	msg("/bze.guardian.v1.MsgTightenRateLimit", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgBlockDenom", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgDisableMessages", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgHaltTradingDenoms", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgHaltChain", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgPauseAutomation", "guardian", Governance, Governance, ""),
+	msg("/bze.guardian.v1.MsgCloseChannel", "guardian", Governance, Governance, ""),
 
 	// bze.rewards
 	msg("/bze.rewards.MsgJoinStaking", "reward_join", Rewards, Rewards, ""),
@@ -237,6 +287,19 @@ var messages = []MessageKind{
 // host-side interchain accounts). Lookup answers "other" for them.
 var Unclassified = []string{
 	"/bze.burner.MsgUpdateParams",
+	// Gov only: DAO and guardian parameters, the guardian's undo messages,
+	// the rate limit table, a denom's admin and the pool fees.
+	"/bze.dao.MsgUpdateParams",
+	"/bze.guardian.v1.MsgReopenChannel",
+	"/bze.guardian.v1.MsgResumeAutomation",
+	"/bze.guardian.v1.MsgUnblockDenom",
+	"/bze.guardian.v1.MsgUpdateParams",
+	"/bze.tokenfactory.MsgSetDenomAdmin",
+	"/bze.tradebin.MsgUpdatePools",
+	"/ratelimit.v1.MsgAddRateLimit",
+	"/ratelimit.v1.MsgRemoveRateLimit",
+	"/ratelimit.v1.MsgResetRateLimit",
+	"/ratelimit.v1.MsgUpdateRateLimit",
 	"/bze.cointrunk.MsgAcceptDomain",
 	"/bze.cointrunk.MsgSavePublisher",
 	"/bze.cointrunk.MsgUpdateParams",
@@ -267,10 +330,34 @@ var Unclassified = []string{
 	"/ibc.applications.interchain_accounts.host.v1.MsgUpdateParams",
 	"/ibc.applications.transfer.v1.MsgUpdateParams",
 	"/ibc.core.channel.v1.MsgUpdateParams",
+	"/ibc.core.client.v1.MsgDeleteClientCreator",
 	"/ibc.core.client.v1.MsgIBCSoftwareUpgrade",
 	"/ibc.core.client.v1.MsgRecoverClient",
 	"/ibc.core.client.v1.MsgUpdateParams",
+	"/ibc.core.client.v2.MsgUpdateClientConfig",
 	"/ibc.core.connection.v1.MsgUpdateParams",
+}
+
+// Retired are type URLs of the tables above that the chain no longer
+// registers: ICS-29 fee middleware and channel upgrades left ibc-go with v10
+// (chain v8.3.0), and the explorer's codec does not carry them. Their
+// entries stay, for a transaction of the history (a testnet one, or a
+// re-indexed height) keeps its type URL and is classified as before; the
+// registration check accepts them as absent.
+var Retired = []string{
+	"/ibc.applications.fee.v1.MsgPayPacketFee",
+	"/ibc.applications.fee.v1.MsgPayPacketFeeAsync",
+	"/ibc.applications.fee.v1.MsgRegisterCounterpartyPayee",
+	"/ibc.applications.fee.v1.MsgRegisterPayee",
+	"/ibc.core.channel.v1.MsgChannelUpgradeAck",
+	"/ibc.core.channel.v1.MsgChannelUpgradeCancel",
+	"/ibc.core.channel.v1.MsgChannelUpgradeConfirm",
+	"/ibc.core.channel.v1.MsgChannelUpgradeInit",
+	"/ibc.core.channel.v1.MsgChannelUpgradeOpen",
+	"/ibc.core.channel.v1.MsgChannelUpgradeTimeout",
+	"/ibc.core.channel.v1.MsgChannelUpgradeTry",
+	"/ibc.core.channel.v1.MsgPruneAcknowledgements",
+	"/ibc.core.channel.v1.MsgUpdateParams",
 }
 
 func event(eventType, kind, category string, addressAttrs ...string) BlockEventKind {
@@ -297,10 +384,8 @@ var blockEvents = []BlockEventKind{
 	event("bze.tradebin.OrderExecutedEvent", "dex_fill", DEX, "maker", "taker"),
 	event("bze.tradebin.OrderSavedEvent", "dex_order_saved", DEX, "owner"),
 	event("bze.tradebin.OrderCanceledEvent", "dex_cancel", DEX, "owner"),
-	// Chain v8.3.0: the queue messages that end without an order or a fill.
+	// Chain v8.3.0: the upgrade block sends back what was still queued.
 	event("bze.tradebin.OrderMessageRefundedEvent", "dex_refund", DEX, "owner"),
-	event("bze.tradebin.OrderCancelSkippedEvent", "dex_cancel_skipped", DEX, "owner"),
-	event("bze.tradebin.OrderMessageFailedEvent", "dex_failed", DEX, "owner"),
 	event("bze.tradebin.SwapEvent", "dex_swap", DEX),
 	event("bze.tradebin.LiquidityAddedEvent", "liquidity", DEX),
 	event("complete_unbonding", "unbonding_completed", Staking, "delegator"),
@@ -318,6 +403,46 @@ var blockEvents = []BlockEventKind{
 	event("inactive_proposal", "proposal_dropped", Governance),
 	event("bze.epochs.EpochStartEvent", "epoch", Other),
 	event("bze.epochs.EpochEndEvent", "epoch", Other),
+
+	// Chain v8.3.0. The txfeecollector pays a token's community pool in
+	// EndBlock; the recipient is that pool's address. GasSurchargePaidEvent
+	// (ante handler) and rewards.TradingRewardStartEvent (order-fill hook)
+	// are emitted inside transactions only: no entry needed.
+	event("bze.txfeecollector.CommunityPoolFeePaidEvent", "community_pool_fee", Tokens, "recipient"),
+
+	// Messages that governance executes in its EndBlocker (a passed
+	// proposal) emit their typed events at block level: guardian powers,
+	// MsgSetDenomAdmin, MsgUpdatePools and DAO messages.
+	event("bze.guardian.v1.TightenRateLimitEvent", "guardian", Governance),
+	event("bze.guardian.v1.DenomBlockedEvent", "guardian", Governance),
+	event("bze.guardian.v1.DenomUnblockedEvent", "guardian", Governance),
+	event("bze.guardian.v1.MessagesDisabledEvent", "guardian", Governance),
+	event("bze.guardian.v1.TradingDenomsHaltedEvent", "guardian", Governance),
+	event("bze.guardian.v1.ChainHaltScheduledEvent", "guardian", Governance),
+	event("bze.guardian.v1.AutomationPausedEvent", "guardian", Governance),
+	event("bze.guardian.v1.AutomationResumedEvent", "guardian", Governance),
+	event("bze.guardian.v1.ChannelClosedEvent", "guardian", Governance),
+	event("bze.guardian.v1.ChannelReopenedEvent", "guardian", Governance),
+	event("bze.tokenfactory.DenomAdminChangeEvent", "token_admin", Tokens, "new_admin"),
+	event("bze.tradebin.PoolFeesUpdatedEvent", "dex_pool", DEX),
+	event("bze.dao.EventDaoCreated", "dao_create", Governance, "address", "admin"),
+	event("bze.dao.EventAdminExecuted", "dao_admin_execute", Governance, "admin"),
+	event("bze.dao.EventAdminNominated", "dao_admin", Governance, "admin", "nominee"),
+	event("bze.dao.EventAdminChanged", "dao_admin", Governance, "new_admin"),
+	event("bze.dao.EventAdminNominationWithdrawn", "dao_admin", Governance, "nominee"),
+	event("bze.dao.EventProposalSubmitted", "dao_proposal", Governance),
+	event("bze.dao.EventVote", "dao_vote", Governance, "voter"),
+	event("bze.dao.EventBallotReduced", "dao_vote", Governance, "voter"),
+	event("bze.dao.EventProposalCancelled", "dao_proposal", Governance),
+	event("bze.dao.EventDepositReleased", "dao_proposal", Governance),
+	event("bze.dao.EventProposalSettled", "dao_proposal", Governance),
+	event("bze.dao.EventProposalExecuted", "dao_proposal", Governance),
+	event("bze.dao.EventProposalCleaned", "dao_proposal", Governance),
+	event("bze.dao.EventTopUpRecordsCleaned", "dao_proposal", Governance),
+	event("bze.dao.EventDaoConfigUpdated", "dao_update", Governance),
+	event("bze.dao.EventDaoMetadataUpdated", "dao_update", Governance),
+	event("bze.dao.EventDaoElectorateUpdated", "dao_update", Governance),
+	event("bze.dao.EventDaoMembersUpdated", "dao_update", Governance),
 }
 
 var (

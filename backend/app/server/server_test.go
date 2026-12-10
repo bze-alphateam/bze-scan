@@ -314,6 +314,10 @@ func (noTokens) TokenEvents(context.Context, string, *repository.EventKey, int) 
 	return nil, nil
 }
 
+func (noTokens) TokenSettings(context.Context, string) (*repository.TokenSettings, error) {
+	return &repository.TokenSettings{}, nil
+}
+
 func (noTokens) DenomTransfers(context.Context, string, *repository.EventKey, int) ([]repository.DenomTransfer, error) {
 	return nil, nil
 }
@@ -431,6 +435,8 @@ func (oneModule) Params(context.Context) (map[string]json.RawMessage, error) {
 }
 
 func (oneModule) HaltedDenoms(context.Context) ([]string, error) { return nil, nil }
+
+func (oneModule) V830(context.Context) (bool, error) { return true, nil }
 
 func TestStatsAndParamsRoutes(t *testing.T) {
 	e := server.New(server.Deps{Stats: noStats{}, Params: oneModule{}, ParamChanges: noStats{}, HaltedDenoms: oneModule{}})

@@ -35,10 +35,10 @@ export interface Balance extends Coin {
   exponent: number | null;
 }
 
-/** Labels: `module` accounts, `ibc_escrow`, `validator_owner`, `known`. */
+/** Labels: `module` accounts, `ibc_escrow`, `validator_owner`, `known`, `dao` (named "DAO #id · name"). */
 export interface Label {
   name: string;
-  kind: "module" | "ibc_escrow" | "validator_owner" | "known" | (string & {});
+  kind: "module" | "ibc_escrow" | "validator_owner" | "known" | "dao" | (string & {});
 }
 
 // Blocks
@@ -119,6 +119,28 @@ export interface Block extends BlockSummary {
   transfers_count: number;
   events: BlockEvent[];
   events_next_cursor: string | null;
+  /**
+   * The upgrade planned at this height (the chain halted after deciding the block; `GET /upgrades/{height}`
+   * has who came back when); null when none. Optional: older answers lack it.
+   */
+  upgrade?: BlockUpgrade | null;
+}
+
+/**
+ * `governance`: a passed software upgrade proposal planned it. `emergency`: an emergency halt (chain v8.3.0), which
+ * the guardian or governance schedules at the next block, with no proposal behind it.
+ */
+export type UpgradeKind = "governance" | "emergency";
+
+/** The upgrade planned at a block's height. An emergency halt has no `proposal_id`, a reason and its signer. */
+export interface BlockUpgrade {
+  kind: UpgradeKind;
+  name: string;
+  proposal_id: number | null;
+  reason: string | null;
+  scheduled_by: string | null;
+  /** Null when governance ran the halt at block level. */
+  scheduled_tx_hash: string | null;
 }
 
 // Transactions
@@ -167,13 +189,19 @@ export interface Order {
   price: string;
   amount: string;
   filled_amount: string;
-  status: "open" | "filled" | "cancelled";
+  status: "open" | "filled" | "cancelled" | "merged";
   created_height: number;
   created_time: string;
   created_tx_hash: string | null;
   message_id: string | null;
   closed_height: number | null;
   closed_time: string | null;
+  /** The resting order this one replaced when it was merged into it (chain v8.3.0); absent or null otherwise. */
+  merged_from?: string | null;
+  /** What this order added to the order it replaced; its `amount` is the merged total. */
+  added_amount?: string | null;
+  /** The order that replaced this one, when its status is `merged`. */
+  merged_into?: string | null;
 }
 
 export interface Fill {
@@ -188,15 +216,25 @@ export interface Fill {
   taker: string;
   taker_tx_hash: string | null;
   taker_message_id: string | null;
+  /** The id of the taker's own order (chain v8.3.0); absent before. */
+  taker_order_id?: string | null;
 }
 
-/** Why the order book sent part of a message back (chain v8.3.0). */
-export type RefundReason = "no_match" | "unfilled_remainder" | "below_min_amount";
+/**
+ * Why the order book sent part of an order back (chain v8.3.0): `max_fills_reached` when one order took the
+ * most fills it may, `upgrade` for a message still queued at the v8.3.0 upgrade.
+ */
+export type RefundReason = "no_match" | "unfilled_remainder" | "below_min_amount" | "max_fills_reached" | "upgrade";
 
-/** The part of a queue message that was not executed and went back to its owner (chain v8.3.0). */
+/**
+ * The part of an order that was not executed and went back to its owner (chain v8.3.0). A refund of the
+ * transaction's own events names the taker order (`order_id`) and has no `message_id`; the upgrade block's
+ * refund of a v8.2.x transaction names its queue message in both; a pre-release build's has `message_id` only.
+ */
 export interface Refund {
   height: number;
-  message_id: string;
+  message_id?: string;
+  order_id?: string;
   market_id: string;
   order_type: string;
   /** Base amount not executed. */
@@ -206,32 +244,12 @@ export interface Refund {
   reason: RefundReason | string;
 }
 
-/** A cancel that found no order: filled or cancelled meanwhile (chain v8.3.0). */
-export interface SkippedCancel {
-  height: number;
-  message_id: string;
-  market_id: string;
-  order_type: string;
-  order_id: string;
-  reason: string;
-}
-
-/** A queue message the order book failed to process; it stays queued and is retried every block (chain v8.3.0). */
-export interface FailedOrderMessage {
-  message_id: string;
-  message_type: string;
-  /** The latest block it failed in. */
-  height: number;
-}
-
 export interface TxDex {
   placed: Order[];
   fills: Fill[];
   cancelled: Order[];
   /** Empty before chain v8.3.0; absent from older API answers. */
   refunds?: Refund[];
-  skipped_cancels?: SkippedCancel[];
-  failed?: FailedOrderMessage[];
   pending: boolean;
 }
 
@@ -562,7 +580,7 @@ export interface Activity {
   /** The net balance change per denom, the fee included. */
   deltas: Balance[];
   msg_types: string[];
-  /** Block-level rows only; null on transaction rows. */
+  /** Block-level rows, and the fills of a maker's `dex_maker_fill` row (chain v8.3.0); null on other transaction rows. */
   details: ActivityDetail[] | null;
   /** The transaction's fee when the address signed or paid it; null otherwise. */
   fee: Balance[] | null;
@@ -637,6 +655,8 @@ export interface ModuleAccount {
   address: string;
   name: string;
   module: string;
+  /** True for a module account the chain retired in v8.3.0; its history stays. */
+  retired: boolean;
 }
 
 /** What moved of a denom in a window: `amount` summed in base units. */
@@ -672,6 +692,8 @@ export interface TokenEvent {
 
 /** The token page: the list item plus its origin, first sight, admin, markets, metadata and newest events. */
 export interface Token extends TokenSummary {
+  /** An LP token's pool price state (see pool-price.ts); null for other kinds or when unreadable. */
+  pool?: import("./pool-price").PoolPrice | null;
   description: string | null;
   origin_chain_id: string | null;
   ibc_base_denom: string | null;
@@ -693,6 +715,20 @@ export interface Token extends TokenSummary {
   events: TokenEvent[];
   events_next_cursor: string | null;
   transfers_24h: TransferVolume;
+  /** Factory tokens, chain v8.3.0: false once minting is off for good; null when unknown or not a factory token. */
+  mintable: boolean | null;
+  /** Factory tokens, chain v8.3.0: the fee settings; null when unknown or not a factory token. */
+  config: TokenConfig | null;
+  /** The denom's IBC rate limits (chain v8.3.0); absent from older API answers, empty without any. */
+  rate_limits?: RateLimit[];
+}
+
+/** A factory token's fee settings; the ratios are decimal strings, the pool is null for none (or a module account). */
+export interface TokenConfig {
+  community_pool: string | null;
+  community_pool_label: Label | null;
+  transfer_fee: string;
+  gas_surcharge: string;
 }
 
 /** A holder in the last snapshot; `share_pct` of the supply, null without one. */
@@ -814,8 +850,15 @@ export interface ProposalUpgrade {
 
 /** `GET /upgrades/{height}`: the upgrade's halt and every validator of the set at the halt, with when it came back. */
 export interface Upgrade extends ProposalUpgrade {
-  proposal_id: number;
+  /** Null for an emergency halt. */
+  proposal_id: number | null;
   name: string;
+  kind: UpgradeKind;
+  reason: string | null;
+  scheduled_by: string | null;
+  scheduled_tx_hash: string | null;
+  /** A governance plan an emergency halt at that height replaced on chain: the chain never halted for it. */
+  superseded_by_height: number | null;
   active_set_size: number | null;
   /** The last height read for signatures: the window ends `window_end_height − height` blocks after the halt. */
   window_end_height: number | null;
@@ -988,8 +1031,28 @@ export interface ModuleParams {
   last_change: { height: number; time: string; proposal_id: number | null } | null;
 }
 
-/** `GET /params`: by module name; a module the node failed to answer is absent. */
-export type ChainParams = Partial<Record<string, ModuleParams>>;
+/** The modules `GET /params` answers. */
+export type ParamModule =
+  | "txfeecollector"
+  | "staking"
+  | "mint"
+  | "distribution"
+  | "slashing"
+  | "gov"
+  | "tradebin"
+  | "tokenfactory"
+  | "rewards"
+  | "burner"
+  | "cointrunk"
+  | "dao"
+  | "guardian";
+
+/**
+ * `GET /params`: by module name; a module the node failed to answer is absent.
+ * Beside the modules the answer holds `chain: { v830: boolean }` (false only
+ * when the node runs a chain older than v8.3.0).
+ */
+export type ChainParams = Partial<Record<ParamModule, ModuleParams>> & { chain?: { v830: boolean } };
 
 // Raw JSON proxied from archive nodes
 
@@ -1025,8 +1088,13 @@ export interface Halted {
   halted: true;
   height: number;
   halt_height: number;
-  proposal_id: number;
+  /** Null for an emergency halt. */
+  proposal_id: number | null;
   name: string;
+  kind: UpgradeKind;
+  /** An emergency halt's reason and signer; null for a governance upgrade. */
+  reason: string | null;
+  scheduled_by: string | null;
   round: number;
   halted_since: string;
   checked_at: string;
@@ -1038,3 +1106,335 @@ export interface Halted {
 }
 
 export type LiveHalt = NotHalted | Halted;
+
+// DAOs
+
+export type DaoType = "static_list" | "stake";
+
+export interface DaoListParams extends PageParams {
+  type?: DaoType;
+  /** DAOs run by this address. */
+  admin?: string;
+}
+
+/** An item of `/daos`. */
+export interface DaoSummary {
+  id: number;
+  name: string;
+  type: DaoType | (string & {});
+  address: string;
+  admin: string;
+  admin_label: Label | null;
+  self_governed: boolean;
+  created_time: string | null;
+  /** Proposals open for votes; present once the proposals backend ships. */
+  proposals_open?: number;
+}
+
+/** `/daos`: `supported` is false on a node that has not upgraded to chain v8.3.0. */
+export interface DaoList extends Page<DaoSummary> {
+  supported: boolean;
+}
+
+export interface DaoConfig {
+  min_quorum: string;
+  threshold: string;
+  voting_period_seconds: number;
+  allow_expedite: boolean;
+  expedited_period_seconds: number;
+  expedite_quorum: string;
+  expedite_threshold: string;
+  open_submission: boolean;
+  proposal_cost: Balance | null;
+  proposal_deposit: Balance | null;
+  deposit_refund_policy: string;
+  cost_destination: string;
+  kept_deposit_destination: string;
+}
+
+export interface DaoStakeSource {
+  sr_id: string | null;
+  dr_denom: string | null;
+  staking_denom: string;
+  staked_amount: Balance;
+}
+
+/** The DAO as the chain holds it now; only `available` is set when the node did not answer. */
+export interface DaoLive {
+  available: boolean;
+  id?: number;
+  address?: string;
+  type?: DaoType | (string & {});
+  name?: string;
+  admin_seq?: number;
+  pending_admin_seq?: number;
+  admin?: string;
+  pending_admin?: string;
+  description?: string;
+  config?: DaoConfig;
+  members?: string[];
+  electorate?: { sr_ids: string[]; dr_denom: string };
+  created_at?: string;
+  electorate_stake?: { sources: DaoStakeSource[]; voting_stake: Balance };
+}
+
+/** The account that ultimately runs a DAO, following the admin chain. */
+export interface DaoController {
+  address: string;
+  label: Label | null;
+  end_reason: string;
+  /** The DAO addresses the chain visited, in order, starting with the queried DAO itself. */
+  path: string[];
+}
+
+/** `/daos/{id}`. */
+export interface Dao extends DaoSummary {
+  address_label: Label | null;
+  created_height: number | null;
+  created_tx_hash: string | null;
+  creator: string | null;
+  creator_label: Label | null;
+  updated_height: number | null;
+  live: DaoLive;
+  controller: DaoController | null;
+  treasury: Balance[];
+}
+
+/** An item of `/daos/{id}/history`: `attrs` are the chain event's attributes. */
+export interface DaoEvent {
+  height: number;
+  tx_index: number;
+  msg_index: number;
+  seq: number;
+  type: string;
+  attrs: Record<string, unknown>;
+  tx_hash: string | null;
+  time: string;
+}
+
+export type DaoProposalStatus = "voting" | "rejected" | "executed" | "execution_failed" | "expired" | "cancelled";
+
+export interface DaoProposalListParams extends PageParams {
+  status?: DaoProposalStatus;
+}
+
+/** An item of `/daos/{id}/proposals`. Tallies are base units of the DAO's stake denom (member votes for a member list), decimal strings. */
+export interface DaoProposalSummary {
+  id: number;
+  dao_id: number | null;
+  title: string | null;
+  /** Null on a placeholder row (not open). */
+  status: DaoProposalStatus | (string & {}) | null;
+  proposer: string | null;
+  proposer_label: Label | null;
+  expedited: boolean | null;
+  submit_time: string | null;
+  voting_end: string | null;
+  yes: string | null;
+  no: string | null;
+  abstain: string | null;
+  /** The voting power the votes are measured against, pinned at submission. */
+  denominator: string | null;
+  settled_height: number | null;
+  message_types: string[];
+}
+
+/** The decision bars of the regular rule at voting end. */
+export interface DaoRegularChecks {
+  quorum_met: boolean;
+  threshold_met: boolean;
+  passes: boolean;
+}
+
+/** The early-settle bars of an expedited proposal, against the full voting power. */
+export interface DaoExpediteChecks {
+  quorum_met: boolean;
+  yes_met: boolean;
+  passes: boolean;
+}
+
+/** The denom a stake DAO's weights are counted in; null for member lists. */
+export interface DaoWeightDenom {
+  denom: string;
+  symbol: string | null;
+  exponent: number | null;
+}
+
+/** `/dao-proposals/{id}`. */
+export interface DaoProposal extends DaoProposalSummary {
+  dao: { id: number; name: string; type: DaoType | (string & {}) } | null;
+  summary: string | null;
+  /** The messages the proposal runs as the DAO, as proto JSON with `@type`. */
+  msgs: Record<string, unknown>[] | null;
+  submit_height: number | null;
+  submit_tx_hash: string | null;
+  pinned_config: Record<string, unknown> | null;
+  tally_updated_at: string | null;
+  /** Voting and past its end: anyone can settle it now. */
+  voting_ended: boolean;
+  expedite_settleable: boolean;
+  retry_deadline: string | null;
+  settled_tx_hash: string | null;
+  expedited_early: boolean | null;
+  executed: boolean | null;
+  execution_error: string | null;
+  deposit_refunded: boolean | null;
+  deposit_destination: string | null;
+  deposit_amount: string | null;
+  cancelled_height: number | null;
+  cleaned_height: number | null;
+  votes_count: number;
+  weight_denom: DaoWeightDenom | null;
+  checks: { regular: DaoRegularChecks; expedite: DaoExpediteChecks | null } | null;
+}
+
+export type DaoVoteOption = "yes" | "no" | "abstain";
+
+export interface DaoVoteListParams extends PageParams {
+  option?: DaoVoteOption;
+}
+
+/** An item of `/dao-proposals/{id}/votes`: `effective_weight` is what is left of `weight` after later stake or membership changes. */
+export interface DaoVote {
+  voter: string;
+  voter_label: Label | null;
+  option: DaoVoteOption | (string & {});
+  weight: string;
+  effective_weight: string;
+  height: number;
+  tx_hash: string | null;
+  time: string;
+}
+
+export interface DaoVoteList extends Page<DaoVote> {
+  weight_denom: DaoWeightDenom | null;
+}
+
+// Cross-chain (IBC channels and the rate limits of chain v8.3.0)
+
+export interface IbcChannel {
+  channel_id: string;
+  port_id: string;
+  /** `open`, `closed`, `init`, `tryopen`… */
+  state: string | null;
+  /** Its light client; null until asked. */
+  client_status: "active" | "expired" | "frozen" | null;
+  client_id: string | null;
+  connection_id: string | null;
+  counterparty_channel_id: string | null;
+  counterparty: CounterpartyChain;
+  escrow_address: string;
+  updated_at: string;
+}
+
+/** One direction of a rate limit in its current window; amounts are base units. */
+export interface RateLimitDirection {
+  /** The quota: a percent of the channel value, as a decimal string. */
+  max_percent: string;
+  threshold: string;
+  /** This direction's flow minus the opposite one; negative when more went the other way. */
+  net_flow: string;
+  /** The net flow floored at 0. */
+  used: string;
+  remaining: string;
+  /** One decimal; null for a threshold of 0. */
+  used_pct: number | null;
+  /** False only for a channel value of 0, which the module never refuses. */
+  enforced: boolean;
+}
+
+export interface RateLimit {
+  denom: string;
+  symbol: string | null;
+  exponent: number;
+  logo_url: string | null;
+  channel_id: string;
+  counterparty: CounterpartyChain;
+  window_hours: number;
+  /** The next reset; null when the window does not divide 24 hours. */
+  next_reset: string | null;
+  channel_value: string;
+  inflow: string;
+  outflow: string;
+  send: RateLimitDirection;
+  recv: RateLimitDirection;
+}
+
+export interface RateLimitList {
+  /** False (and no items) for a node from before chain v8.3.0. */
+  supported: boolean;
+  items: RateLimit[];
+  blacklisted_denoms: string[];
+}
+
+// Emergency (chain v8.3.0, x/guardian)
+
+export interface EmergencyDenom {
+  denom: string;
+  symbol: string | null;
+  exponent: number;
+  logo_url: string | null;
+}
+
+export interface EmergencyChannel {
+  channel_id: string;
+  counterparty_chain_id: string | null;
+  counterparty_chain_name: string | null;
+}
+
+export interface EmergencyPlan {
+  name: string;
+  height: number;
+  info: string;
+  /** The plan of an emergency halt, not a governance upgrade. */
+  emergency: boolean;
+}
+
+/** `GET /emergency`: every emergency switch at `height`. */
+export interface Emergency {
+  /** False on a node from before chain v8.3.0 (every list is then empty). */
+  supported: boolean;
+  height: number;
+  active: boolean;
+  /** `label_kind` is `dao` for a DAO (its label reads "DAO #id · name"). */
+  guardian: { address: string; label: string | null; label_kind: string | null } | null;
+  automation_paused: boolean;
+  closed_channels: EmergencyChannel[];
+  blocked_denoms: EmergencyDenom[];
+  /** Type URLs the circuit breaker switched off. */
+  disabled_messages: string[];
+  halted_denoms: EmergencyDenom[];
+  plan: EmergencyPlan | null;
+}
+
+export type EmergencyActionName =
+  | "tighten_rate_limit"
+  | "block_denom"
+  | "unblock_denom"
+  | "disable_messages"
+  | "enable_messages"
+  | "halt_trading"
+  | "unhalt_trading"
+  | "halt_chain"
+  | "pause_automation"
+  | "resume_automation"
+  | "close_channel"
+  | "reopen_channel"
+  | "set_guardian";
+
+/** One item of `GET /emergency/actions`. `tx_hash` is null for a block-level row and a proposal's message. */
+export interface EmergencyAction {
+  height: number;
+  time: string;
+  tx_hash: string | null;
+  action: EmergencyActionName | (string & {});
+  by: "guardian" | "governance";
+  signer: string | null;
+  details: Record<string, unknown>;
+  proposal_id: number | null;
+  /** How a guardian action run inside another message reached the chain; null for the others. */
+  via: EmergencyVia | null;
+}
+
+/** The wrapper of a nested guardian action: a grantee's authz `MsgExec`, or a DAO (its admin, or one of its proposals); `dao_id` is null when the indexer could not read it. */
+export type EmergencyVia = { kind: "authz"; grantee: string } | { kind: "dao"; dao_id: number | null; proposal_id: number | null };

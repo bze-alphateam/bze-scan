@@ -12,14 +12,14 @@ import (
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-	ibctransfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
-	connectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
+	connectiontypes "github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
+	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
 	"github.com/jackc/pgx/v5/pgxpool"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/time/rate"
 
+	daotypes "github.com/bze-alphateam/bze/x/dao/types"
 	tokenfactorytypes "github.com/bze-alphateam/bze/x/tokenfactory/types"
 	tradebintypes "github.com/bze-alphateam/bze/x/tradebin/types"
 
@@ -38,6 +38,8 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/chainstate"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/channels"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/dailystats"
+	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/daoproposals"
+	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/daos"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/denoms"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/holders"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/nonvoters"
@@ -151,7 +153,7 @@ func NewStateSync(ctx context.Context, cfg *config.Config, codec *chain.Codec, a
 			TokenFactory: tokenfactorytypes.NewQueryClient(conn),
 			Tradebin:     tradebin,
 			Store:        denomStore,
-			Transfer:     ibctransfertypes.NewQueryClient(conn),
+			Transfer:     denoms.NewTransfer(conn),
 			Lookup:       denomStore,
 			Misses:       resyncs,
 			ChainID:      cfg.ChainID,
@@ -179,6 +181,10 @@ func NewStateSync(ctx context.Context, cfg *config.Config, codec *chain.Codec, a
 			Params: params.NewGRPC(conn, codec),
 			Node:   localNode,
 			Store:  paramsnap.NewPGStore(pool),
+		}, 0),
+		daos.New(daos.Deps{Client: daotypes.NewQueryClient(conn), Store: daos.NewPGStore(pool)}, 0),
+		daoproposals.New(daoproposals.Deps{
+			Client: daotypes.NewQueryClient(conn), JSON: codec, Store: daoproposals.NewPGStore(pool),
 		}, 0),
 		holders.New(holders.Deps{Bank: bank, Store: holders.NewPGStore(pool)}, 0),
 		orders.New(orders.Deps{Node: localNode, Tradebin: tradebin, Store: orders.NewPGStore(pool)}, 0),

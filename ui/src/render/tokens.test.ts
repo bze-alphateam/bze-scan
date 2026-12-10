@@ -304,7 +304,7 @@ describe("token page", () => {
     const change = (to: string): TokenEvent => ({ ...created, kind: "admin_changed", details: { from: honey.creator, to } });
     expect(eventLine(change("bze1new"), honey)).toEqual({ text: "Admin changed to", party: { address: "bze1new", label: null } });
     expect(eventLine(change(""), honey)).toEqual({ text: "Admin renounced: nobody can mint any more", party: null });
-    expect(eventLine({ ...created, kind: "halted", actor: null }, honey).text).toBe("Halted on the DEX by governance");
+    expect(eventLine({ ...created, kind: "halted", actor: null }, honey).text).toBe("Halted on the DEX");
   });
 
   it("words a transfer as a send, a trade or a mint", () => {

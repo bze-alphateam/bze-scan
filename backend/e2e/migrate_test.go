@@ -32,7 +32,36 @@ import (
 const sinkSchemaFile = "../../docker/postgres/initdb/01-cometbft-indexer-schema.sql"
 
 // latestVersion is the number of migrations.
-const latestVersion = 29
+const latestVersion = 39
+
+// migrationVersions are the versions of the up migrations, ascending.
+func migrationVersions(t *testing.T) []int {
+	t.Helper()
+	files, err := filepath.Glob("../migrations/*.up.sql")
+	require.NoError(t, err)
+	var out []int
+	for _, f := range files {
+		v, err := strconv.Atoi(strings.SplitN(filepath.Base(f), "_", 2)[0])
+		require.NoError(t, err, f)
+		out = append(out, v)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// stepsBefore is the number of down steps from the latest migration back to
+// just before migration version: pinned to the migration a test means, so a
+// later migration (or a gap in the numbers) does not move it.
+func stepsBefore(t *testing.T, version int) int {
+	t.Helper()
+	n := 0
+	for _, v := range migrationVersions(t) {
+		if v >= version {
+			n++
+		}
+	}
+	return n
+}
 
 // sinkTables are the tables of the vendored sink schema.
 var sinkTables = []string{"attributes", "blocks", "events", "tx_results"}
@@ -41,9 +70,9 @@ var sinkTables = []string{"attributes", "blocks", "events", "tx_results"}
 // parents included, partitions excluded.
 var explorerTables = []string{
 	"account_activity", "accounts", "backfill_checkpoints", "block_event_kinds",
-	"block_events", "blocks", "candles", "chain_state", "chains", "daily_stats", "denoms",
+	"block_events", "blocks", "candles", "chain_state", "chains", "daily_stats", "dao_ballot_reductions", "dao_events", "dao_members", "dao_proposal_settles", "dao_proposals", "dao_sources", "dao_votes", "daos", "denoms", "emergency_nested_actions",
 	"ibc_channels", "ibc_transfers", "index_failures", "indexer_state", "labels",
-	"message_kinds", "messages", "order_fills", "order_messages", "orders",
+	"message_kinds", "messages", "order_closures", "order_fills", "order_messages", "orders",
 	"param_snapshots", "pending_rewrites", "proposal_deposits", "proposal_non_voters", "proposal_votes", "proposals",
 	"registry_assets", "swaps", "sync_jobs", "token_events", "token_holders",
 	"transactions", "transfers", "upgrade_recovery", "upgrades", "validator_events", "validators",
@@ -157,7 +186,7 @@ func TestMigrateUpBuildsTheExplorerSchema(t *testing.T) {
 	db := connect(t, dbURL)
 
 	res := migrateUp(t, dbURL)
-	assert.Equal(t, migrations.UpResult{Version: latestVersion, Applied: true, Steps: []string{"partitions", "classification", "labels", "message_events", "swaps", "candles"}}, res)
+	assert.Equal(t, migrations.UpResult{Version: latestVersion, Applied: true, Steps: []string{"partitions", "classification", "labels", "message_events", "params_v830", "order_refund_index", "swaps", "candles"}}, res)
 
 	var version int64
 	var dirty bool
@@ -290,6 +319,38 @@ func TestReclassifyUnknown(t *testing.T) {
 	}, queryStrings(t, db, `SELECT address || ' ' || category || ' ' || kind FROM explorer.account_activity`))
 }
 
+// Activity stored as "other" before the v8.3.0 messages were classified (an
+// explorer that indexed the upgrade ahead of this release) is reclassified
+// by the next `migrate up`, which mirrors the classification first.
+func TestMigrateUpReclassifiesTheV830MessagesStoredAsOther(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	_, err := db.Exec(`DELETE FROM explorer.message_kinds WHERE type_url LIKE '/bze.dao.%' OR type_url LIKE '/bze.guardian.%'
+		OR type_url IN ('/bze.tokenfactory.MsgDisableMinting', '/bze.tokenfactory.MsgSetDenomConfig')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO explorer.account_activity
+		(address, height, tx_index, time, category, kind, is_signer, msg_types) VALUES
+		('bze1creator', 100, 0, now(), 'other', 'other', true,  '{/bze.dao.MsgCreateDao}'),
+		('bze1halter',  101, 0, now(), 'other', 'other', true,  '{/bze.guardian.v1.MsgHaltTradingDenoms}'),
+		('bze1admin',   102, 0, now(), 'other', 'other', true,  '{/bze.tokenfactory.MsgDisableMinting}'),
+		('bze1gov',     103, 0, now(), 'other', 'other', true,  '{/bze.tradebin.MsgUpdatePools}')`)
+	require.NoError(t, err)
+
+	res := migrateUp(t, dbURL)
+	assert.False(t, res.Applied, "no schema migration is pending; the post-migration steps still run")
+	assert.Contains(t, res.Steps, "classification")
+
+	assert.Equal(t, []string{
+		"bze1admin tokens token_admin",
+		"bze1creator governance dao_create",
+		"bze1gov other other",
+		"bze1halter governance guardian",
+	}, queryStrings(t, db, `SELECT address || ' ' || category || ' ' || kind FROM explorer.account_activity`),
+		"gov-only messages stay other")
+}
+
 // TestMigrateCommand runs the real binary's migrate subcommands.
 func TestMigrateCommand(t *testing.T) {
 	dbURL := freshDatabase(t, true)
@@ -312,8 +373,10 @@ func TestMigrateCommand(t *testing.T) {
 	assert.Contains(t, first, `"applied":true`)
 	assert.Contains(t, run("up"), `"applied":false`)
 	assert.Equal(t, strconv.Itoa(latestVersion), strings.TrimSpace(run("version")))
-	assert.Contains(t, run("down", "2"), `"version":`+strconv.Itoa(latestVersion-2))
-	assert.Equal(t, strconv.Itoa(latestVersion-2), strings.TrimSpace(run("version")))
+	versions := migrationVersions(t)
+	twoDown := strconv.Itoa(versions[len(versions)-3])
+	assert.Contains(t, run("down", "2"), `"version":`+twoDown)
+	assert.Equal(t, twoDown, strings.TrimSpace(run("version")))
 }
 
 // Proposals dropped for lack of deposit were stored as rejected: the
@@ -323,7 +386,7 @@ func TestMigrateDropsTheProposalsThatNeverReachedAVote(t *testing.T) {
 	db := connect(t, dbURL)
 	migrateUp(t, dbURL)
 	mg := openMigrator(t, dbURL)
-	_, err := mg.Down(latestVersion - 12) // back to before 000013
+	_, err := mg.Down(stepsBefore(t, 13)) // back to before 000013
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO explorer.proposals (id, title, kind, status, submit_time, voting_start_time, updated_at)
 		VALUES (1, 'spam', 'text', 'rejected', now(), NULL, now()),
@@ -334,4 +397,190 @@ func TestMigrateDropsTheProposalsThatNeverReachedAVote(t *testing.T) {
 	migrateUp(t, dbURL)
 	assert.Equal(t, []string{"1 dropped", "2 rejected", "3 deposit_period"}, queryStrings(t, db,
 		`SELECT concat_ws(' ', id, status) FROM explorer.proposals ORDER BY id`))
+}
+
+// Migration 000031 adds the merge columns and swaps the block-event index of
+// the order outcomes; the down migration brings the old one back.
+func TestMigrationMergedOrders(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+	cols := func() []string {
+		return queryStrings(t, db, `SELECT column_name FROM information_schema.columns
+			WHERE table_schema = 'explorer' AND table_name = 'orders' AND column_name IN ('merged_from', 'added_amount')`)
+	}
+	indexes := func() []string {
+		return queryStrings(t, db, `SELECT indexname FROM pg_indexes WHERE schemaname = 'explorer'
+			AND tablename = 'block_events' AND indexname IN ('idx_block_events_order_outcome', 'idx_block_events_order_refund')`)
+	}
+	assert.Equal(t, []string{"added_amount", "merged_from"}, cols())
+	assert.Equal(t, []string{"idx_block_events_order_refund"}, indexes())
+	assert.Equal(t, []string{"merged_into"}, queryStrings(t, db, `SELECT column_name FROM information_schema.columns
+		WHERE table_schema = 'explorer' AND table_name = 'order_closures' AND column_name = 'merged_into'`))
+
+	// A status the old list never had needs no change to the table.
+	_, err := db.Exec(`INSERT INTO explorer.orders (order_id, market_id, owner, side, price, amount, status, created_height,
+		created_time, updated_at) VALUES ('1', 'm', 'o', 'buy', 1, 1, 'merged', 1, now(), now())`)
+	require.NoError(t, err)
+
+	mg := openMigrator(t, dbURL)
+	_, err = mg.Down(stepsBefore(t, 31)) // back to before 000031
+	require.NoError(t, err)
+	assert.Empty(t, cols())
+	assert.Equal(t, []string{"idx_block_events_order_outcome"}, indexes())
+
+	migrateUp(t, dbURL)
+	assert.Equal(t, []string{"added_amount", "merged_from"}, cols())
+	assert.Equal(t, []string{"idx_block_events_order_refund"}, indexes())
+}
+
+// refundIndexState is the state of idx_block_events_order_refund: whether it
+// is valid, how many block_events partitions have an index attached to it,
+// how many partitions there are, and the names of the attached indexes the
+// post-migration step built (<partition>_order_refund_idx).
+func refundIndexState(t *testing.T, db *sql.DB) (valid bool, attached, partitions int, built []string) {
+	t.Helper()
+	require.NoError(t, db.QueryRow(`SELECT indisvalid FROM pg_index
+		WHERE indexrelid = 'explorer.idx_block_events_order_refund'::regclass`).Scan(&valid))
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_inherits
+		WHERE inhparent = 'explorer.idx_block_events_order_refund'::regclass`).Scan(&attached))
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_inherits
+		WHERE inhparent = 'explorer.block_events'::regclass`).Scan(&partitions))
+	built = queryStrings(t, db, `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+		WHERE i.inhparent = 'explorer.idx_block_events_order_refund'::regclass AND c.relname LIKE '%_order_refund_idx'`)
+	return valid, attached, partitions, built
+}
+
+// The post-migration step order_refund_index builds the refund index of
+// migration 000031 partition by partition (CREATE INDEX CONCURRENTLY), so it
+// never blocks the writes to block_events: every partition gets its own
+// index, the parent index attaches them all and is valid, and the old index
+// of migration 000022 is gone.
+func TestOrderRefundIndexIsBuiltPerPartition(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, int(migrations.PartitionsUpTo/migrations.PartitionSize)+1, partitions)
+	assert.Equal(t, partitions, attached)
+	assert.Len(t, built, partitions, "each partition's index is the one the step built concurrently")
+	assert.Contains(t, built, "block_events_p000025_order_refund_idx")
+	assert.Empty(t, queryStrings(t, db, `SELECT indexname FROM pg_indexes WHERE schemaname = 'explorer'
+		AND indexname = 'idx_block_events_order_outcome'`))
+}
+
+// A database whose migration 000031 built the refund index itself (the
+// release before this step) keeps it: the step builds nothing more and only
+// drops the old index if it is still there.
+func TestOrderRefundIndexKeepsAnIndexAlreadyBuilt(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	_, err := db.Exec(`DROP INDEX explorer.idx_block_events_order_refund`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE INDEX idx_block_events_order_refund
+		ON explorer.block_events ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE INDEX idx_block_events_order_outcome ON explorer.block_events ((attrs->>'message_id'), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.NoError(t, err)
+
+	res := migrateUp(t, dbURL)
+	assert.Contains(t, res.Steps, "order_refund_index")
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
+	assert.Empty(t, built, "no second index next to the one migration 000031 built")
+	assert.Empty(t, queryStrings(t, db, `SELECT indexname FROM pg_indexes WHERE schemaname = 'explorer'
+		AND indexname = 'idx_block_events_order_outcome'`))
+}
+
+// An interrupted CREATE INDEX CONCURRENTLY leaves an invalid index behind; the
+// next migrate up drops it and builds the partition's index again, and the
+// parent index ends valid with every partition attached.
+func TestOrderRefundIndexReplacesAnInvalidPartitionIndex(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+
+	_, err := db.Exec(`DROP INDEX explorer.idx_block_events_order_refund`)
+	require.NoError(t, err)
+	// Two refunds with the same key make a unique concurrent build fail,
+	// which leaves the index it started, invalid, under the step's name.
+	_, err = db.Exec(`INSERT INTO explorer.block_events (height, seq, type, attrs) VALUES
+		(3000001, 1, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}'),
+		(3000001, 2, 'bze.tradebin.OrderMessageRefundedEvent', '{"message_id": "7"}')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE UNIQUE INDEX CONCURRENTLY block_events_p000003_order_refund_idx
+		ON explorer.block_events_p000003 ((COALESCE(attrs->>'message_id', attrs->>'order_id')), height)
+		WHERE type = 'bze.tradebin.OrderMessageRefundedEvent'`)
+	require.Error(t, err)
+	var invalid bool
+	require.NoError(t, db.QueryRow(`SELECT NOT indisvalid FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&invalid))
+	require.True(t, invalid)
+
+	migrateUp(t, dbURL)
+	valid, attached, partitions, built := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
+	assert.Len(t, built, partitions)
+	var validNow, unique bool
+	require.NoError(t, db.QueryRow(`SELECT indisvalid, indisunique FROM pg_index
+		WHERE indexrelid = 'explorer.block_events_p000003_order_refund_idx'::regclass`).Scan(&validNow, &unique))
+	assert.True(t, validNow)
+	assert.False(t, unique, "the invalid index was dropped and built again")
+}
+
+// Two migrate up runs at once on one database both succeed: the
+// post-migration steps run one run at a time, so neither builds the refund
+// index next to the other.
+func TestMigrateUpRunsConcurrently(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	// Opened one after the other: Open creates the version schema and table,
+	// which concurrent CREATE ... IF NOT EXISTS statements may race on.
+	mgs := []*migrations.Migrator{openMigrator(t, dbURL), openMigrator(t, dbURL)}
+	errs := make(chan error, len(mgs))
+	for _, mg := range mgs {
+		go func() {
+			_, err := mg.Up(context.Background())
+			errs <- err
+		}()
+	}
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+	valid, attached, partitions, _ := refundIndexState(t, db)
+	assert.True(t, valid)
+	assert.Equal(t, partitions, attached)
+}
+
+// Migration 000033 adds the factory token settings to denoms; the down
+// migration drops them, and a later up brings them back empty.
+func TestMigrationTokenSettings(t *testing.T) {
+	dbURL := freshDatabase(t, true)
+	db := connect(t, dbURL)
+	migrateUp(t, dbURL)
+	cols := func() []string {
+		return queryStrings(t, db, `SELECT column_name FROM information_schema.columns
+			WHERE table_schema = 'explorer' AND table_name = 'denoms'
+			  AND column_name IN ('mintable', 'community_pool', 'transfer_fee', 'gas_surcharge') ORDER BY column_name`)
+	}
+	assert.Equal(t, []string{"community_pool", "gas_surcharge", "mintable", "transfer_fee"}, cols())
+	_, err := db.Exec(`INSERT INTO explorer.denoms (denom, kind, exponent, supply, mintable, transfer_fee, gas_surcharge, updated_at)
+		VALUES ('factory/bze1x/uz', 'factory', 6, 0, true, 0.010000000000000000, 0, now())`)
+	require.NoError(t, err)
+
+	_, err = openMigrator(t, dbURL).Down(stepsBefore(t, 33)) // back to before 000033
+	require.NoError(t, err)
+	assert.Empty(t, cols())
+	assert.Equal(t, []string{"factory/bze1x/uz"}, queryStrings(t, db, `SELECT denom FROM explorer.denoms`), "the denom stays")
+
+	migrateUp(t, dbURL)
+	assert.Equal(t, []string{"community_pool", "gas_surcharge", "mintable", "transfer_fee"}, cols())
+	assert.Equal(t, []string{"<nil>"}, queryStrings(t, db, `SELECT coalesce(mintable::text, '<nil>') FROM explorer.denoms`), "settings come back unknown")
 }

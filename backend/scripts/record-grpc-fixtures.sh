@@ -22,6 +22,9 @@
 #     bank/AllBalances.<address>.json, staking/DelegatorDelegations.<address>.json,
 #     staking/DelegatorUnbondingDelegations.<address>.json,
 #     distribution/DelegationTotalRewards.<address>.json
+#   dao_proposals (the DAO proposals sync, chain v8.3.0): per DAO of
+#     dao/Daos.json, dao/Proposals.<dao id>.json (its VOTING and
+#     EXECUTION_FAILED proposals) and dao/Proposal.<id>.json of each
 #   denoms (the denoms sync):
 #     bank/TotalSupply.json, bank/DenomsMetadata.json, tradebin/AllMarkets.json
 #     per factory denom: tokenfactory/DenomAuthority.<denom>.json
@@ -35,7 +38,9 @@
 #     three legacy ulp_ pools (the third tests the fallback) and one hashed
 #     ulp/<hash> pool (chain v8.2.0+).
 #   Denoms in file names are path-escaped (factory%2Fbze1…%2Fuvdl).
-#     per ibc denom: transfer/DenomTrace.<hash>.json (path and base denom)
+#     per ibc denom: transfer/Denom.<hash>.json (base denom and trace hops, chain v8.3.0
+#     and later; the two transfer/DenomTrace files, the answer of a node before v8.3.0,
+#     are kept by hand)
 #   holders (the holders snapshot):
 #     bank/DenomOwners.json, the answer for a denom nobody holds (the fake's
 #     fallback for every other denom)
@@ -72,7 +77,19 @@
 #     mint/Inflation.json, mint/AnnualProvisions.json, distribution/CommunityPool.json,
 #     and <module>/Params.json of every module the parameters page shows (staking,
 #     mint, distribution, slashing, gov, tradebin, tokenfactory, rewards, burner,
-#     cointrunk, txfeecollector)
+#     cointrunk, txfeecollector; dao and guardian exist from chain v8.3.0 and
+#     are not recorded here: take them, and tradebin/burner, from a v8.3.0 node)
+#
+#   ratelimits (the IBC rate limits, chain v8.3.0 on; record from a v8.3.0 node):
+#     ratelimit/AllRateLimits.json, ratelimit/AllBlacklistedDenoms.json
+#   daos (the DAOs sync and the DAO page's live reads, chain v8.3.0; take them from a
+#     node that runs it and has DAOs):
+#     dao/Daos.json (one page of 100), and per DAO id in it: dao/Dao.<id>.json,
+#     dao/DaoController.<id>.json, bank/AllBalances.<treasury address>.json and,
+#     for a stake DAO, rewards/StakingReward.<sr id>.json per staking reward (a
+#     gateway error for one the chain no longer has) and rewards/DenomReward.<denom>.json.
+#     The e2e tests' DAO fixtures (daos_test.go) are hand-written until a node
+#     with DAOs is recorded.
 #
 # Usage: VALIDATORS="bzevaloper1…" ACCOUNTS="bze1…" scripts/record-grpc-fixtures.sh
 #        (or: make grpc-fixtures [SETS=accounts] VALIDATORS="…" ACCOUNTS="…" [DENOMS="ubze …"]
@@ -97,7 +114,7 @@ PIN=""
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${ROOT}/internal/testutil/fakenode/testdata/grpc"
-for d in staking slashing bank distribution tokenfactory tradebin gov transfer channel client connection mint rewards burner cointrunk txfeecollector; do
+for d in dao staking slashing bank distribution tokenfactory tradebin gov transfer channel client connection mint rewards burner cointrunk txfeecollector; do
   mkdir -p "${OUT}/${d}"
 done
 
@@ -185,7 +202,7 @@ if has denoms; then
 
   for d in $( (jq -r '.supply[].denom' "${OUT}/bank/TotalSupply.json"; jq -r '.metadatas[].base' "${OUT}/bank/DenomsMetadata.json") \
       | grep '^ibc/' | sort -u); do
-    fetch "ibc/apps/transfer/v1/denom_traces/${d#ibc/}" "transfer/DenomTrace.${d#ibc/}.json"
+    fetch "ibc/apps/transfer/v1/denoms/${d#ibc/}" "transfer/Denom.${d#ibc/}.json"
   done
 
   for d in ${DENOMS}; do
@@ -216,6 +233,33 @@ if has gov; then
   for id in ${PROPOSALS}; do
     fetch "cosmos/gov/v1/proposals/${id}" "gov/Proposal.${id}.json"
     fetch "cosmos/gov/v1/proposals/${id}/tally" "gov/TallyResult.${id}.json"
+  done
+fi
+
+if has daos; then
+  fetch "bze/dao/daos?pagination.limit=100" dao/Daos.json
+  for id in $(jq -r '.daos[].id' "${OUT}/dao/Daos.json"); do
+    fetch "bze/dao/dao/${id}" "dao/Dao.${id}.json"
+    fetch "bze/dao/dao_controller/${id}" "dao/DaoController.${id}.json"
+    fetch "cosmos/bank/v1beta1/balances/$(jq -r '.dao.address' "${OUT}/dao/Dao.${id}.json")?pagination.limit=1000" \
+      "bank/AllBalances.$(jq -r '.dao.address' "${OUT}/dao/Dao.${id}.json").json"
+    for sr in $(jq -r '.dao.electorate.sr_ids[]?' "${OUT}/dao/Dao.${id}.json"); do
+      fetch "bze/rewards/staking_reward/${sr}" "rewards/StakingReward.${sr}.json" 404
+    done
+    dr="$(jq -r '.dao.electorate.dr_denom // empty' "${OUT}/dao/Dao.${id}.json")"
+    if [[ -n "${dr}" ]]; then
+      fetch "bze/rewards/denom_reward?denom=$(esc "${dr}")" "rewards/DenomReward.$(esc "${dr}").json" 404
+    fi
+  done
+fi
+
+if has dao_proposals; then
+  [[ -f "${OUT}/dao/Daos.json" ]] || fetch "bze/dao/daos?pagination.limit=100" dao/Daos.json
+  for id in $(jq -r '.daos[].id' "${OUT}/dao/Daos.json"); do
+    fetch "bze/dao/proposals/${id}?statuses=VOTING&statuses=EXECUTION_FAILED&pagination.limit=100" "dao/Proposals.${id}.json"
+    for pid in $(jq -r '.proposals[].id' "${OUT}/dao/Proposals.${id}.json"); do
+      fetch "bze/dao/proposal/${pid}" "dao/Proposal.${pid}.json"
+    done
   done
 fi
 
@@ -255,6 +299,11 @@ if has orderbooks; then
       "tradebin/MarketAggregatedOrders.$(esc "${m}").sell.json"
   done
   PIN=""
+fi
+
+if has ratelimits; then
+  fetch "Stride-Labs/ibc-rate-limiting/ratelimit/ratelimits" ratelimit/AllRateLimits.json
+  fetch "Stride-Labs/ibc-rate-limiting/ratelimit/blacklisted_denoms" ratelimit/AllBlacklistedDenoms.json
 fi
 
 if has chain; then

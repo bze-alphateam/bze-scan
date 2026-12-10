@@ -86,6 +86,15 @@ describe("AccountPage", () => {
     expect(screen.getByTestId("activity-range")).toHaveTextContent("Activity 1–25 of 1,530");
   });
 
+  it("calls a DAO's treasury address a DAO treasury, with its banner", async () => {
+    const dao = { ...plain, label: { name: "DAO #1 · Honey Council", kind: "dao" } };
+    renderWithProviders(<AccountPage address={ADDR} />, {
+      api: api(dao, { accountOpenOrders: () => Promise.resolve({ source: "index", height: 1, orders_count: 0, markets_count: 0, assets: [] } as never), daos: () => Promise.resolve({ items: [], next_cursor: null, supported: true }) }),
+    });
+    expect(await screen.findByTestId("kind-chip")).toHaveTextContent("DAO treasury");
+    expect(screen.getByTestId("dao-banner")).toHaveTextContent("This is the treasury of DAO #1 · Honey Council");
+  });
+
   it("offers no module menu on an account that is not a module", async () => {
     const modulesCall = vi.fn(() => Promise.resolve(modules as { items: ModuleAccount[] }));
     renderWithProviders(<AccountPage address={ADDR} />, { api: api(plain, { modules: modulesCall }) });
@@ -217,13 +226,19 @@ describe("Module account", () => {
   });
 
   it("falls back to plain words for a module the page does not know", async () => {
-    const wasm = { address: ADDR, name: "Contracts", module: "wasm" };
+    const wasm = { address: ADDR, name: "Contracts", module: "wasm", retired: false };
     renderWithProviders(<AccountPage address={ADDR} />, {
       api: api(asModule(ADDR, "Contracts"), withModules([...modules.items, wasm])),
     });
     expect(await screen.findByTestId("module-owner")).toHaveTextContent("Owned by the chain's wasm module.");
     expect(screen.getAllByTestId("tile")[1]).toHaveTextContent("held by the module");
     expect(screen.getAllByTestId("tile")[2]).toHaveTextContent("Moves whenas the module's rules say");
+  });
+
+  it("tells the history of a retired module account, and shows nothing of the kind for a live one", async () => {
+    const nft = modules.items.find((m) => m.module === "nft")!;
+    renderWithProviders(<AccountPage address={nft.address} />, { api: api(asModule(nft.address, nft.name), withModules()) });
+    expect(await screen.findByTestId("module-retired")).toHaveTextContent("NFT module, removed in v8.3.0 (never used on BZE).");
   });
 
   it("explains a node that did not answer", async () => {

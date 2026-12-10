@@ -1,7 +1,8 @@
 # bze-scan backend
 
-Go module `github.com/bze-alphateam/bze-scan/backend`, Go 1.26 (the floor is set
-by the `bze` chain module it imports to decode message types).
+Go module `github.com/bze-alphateam/bze-scan/backend`, Go 1.26.11 (the floor is
+set by the `bze` chain module it imports to decode message types, v8.3.0-rc1:
+Cosmos SDK 0.53.8, ibc-go v10.7.0).
 
 One binary, `bze-scan`, with subcommands:
 
@@ -356,29 +357,31 @@ every later route follows:
 | Route | Answers |
 | --- | --- |
 | `GET /api/v1/blocks?cursor\|before&limit` | blocks, height descending (`before=<height>`: only those below it, exclusive — page p of a list pinned at top height H asks `before = H − (p−1)·limit + 1`; a `before` above the tip returns the newest; not a positive integer, or together with `cursor`, is a 400): height, time, hash, tx_count, tx_failed_count, proposer_cons_address, block_time_ms, size_bytes, `proposer` (`{operator_address, moniker}` of the validator with that consensus address, null while none is synced) |
-| `GET /api/v1/blocks/{height}` | every column of the block plus `transactions` (height, tx_index, hash, success, msg_types, fee, first signer, gas_wanted, gas_used, `first_message` as on the transaction list), `transfers` (the block's own moves, as on the transaction page, `msg_index` null), `transfers_count` (every transfer at the height, the transactions' and the block's own: what `/blocks/{height}/transfers` lists) and `events` (its first 100 stored block events: seq, type, attrs) with `events_next_cursor` (null when they are all there); 400 unless a positive integer, 404 when not indexed |
+| `GET /api/v1/blocks/{height}` | every column of the block plus `transactions` (height, tx_index, hash, success, msg_types, fee, first signer, gas_wanted, gas_used, `first_message` as on the transaction list), `transfers` (the block's own moves, as on the transaction page, `msg_index` null), `transfers_count` (every transfer at the height, the transactions' and the block's own: what `/blocks/{height}/transfers` lists) and `events` (its first 100 stored block events: seq, type, attrs) with `events_next_cursor` (null when they are all there), and `upgrade`, the upgrade planned at the height (`kind`, `name`, `proposal_id`, `reason`, `scheduled_by`, `scheduled_tx_hash`; null when none or superseded); 400 unless a positive integer, 404 when not indexed |
 | `GET /api/v1/blocks/{height}/events?cursor&limit` | the block's stored events in order (seq, type, attrs); immutable once the block is indexed; 404 when not indexed |
 | `GET /api/v1/blocks/{height}/transfers?cursor&limit` | every transfer of the block, the block's own (`tx_index` -1) first, then the transactions' by tx_index and seq: `tx_index`, `tx_hash` (null for the block's own) and the transfer as on the transaction page; cached for a minute; 404 when not indexed |
 | `GET /api/v1/block-events?type&cursor&limit` | the stored block events of every block, newest first (height, then seq, descending): `height`, `seq`, `time` (the block's), `type`, `kind`, `category`, `attrs`; `type` (a classified event type such as `bze.burner.CoinsBurnedEvent`, else 400) keeps one type and reads the `(type, height)` index; `no-store` |
 | `GET /api/v1/txs?cursor&limit&status=success\|failed` | transactions, height and index descending: height, tx_index, hash, time, success, msg_count, msg_types, fee, first signer and `first_message` (`{type_url, module, body}` of the message at index 0, a lateral lookup bounded by the cursor's height; null for a transaction without messages, `body` null when it could not be decoded) |
-| `GET /api/v1/txs/{hash}` | every column of the transaction (with `first_message` as on the list) plus `messages` (msg_index, type_url, sender, module, body, events) and `transfers` (seq, msg_index (null for the fee), kind `transfer`/`mint`/`burn`, sender, recipient, denom, amount in base units, `symbol`/`exponent` when the denom is known, `sender_label`/`recipient_label` `{name, kind}` when the address is labelled); the hash is 64 hex characters in any case (else 400); 404 when not indexed, which the UI shows as pending. `dex` is the order book outcome of its order messages, null when it has none: `placed` (the orders it rested on the book), `fills` (the fills it took, oldest first), `cancelled` (the orders it cancelled), since chain v8.3.0 `refunds` (`height`, `message_id`, `market_id`, `order_type`, `amount` = the base amount not executed, `refund` = the coin sent back `{denom, amount}` or null when it rounded to zero and only dust was kept, `reason` `no_match`/`unfilled_remainder`/`below_min_amount`), `skipped_cancels` (`height`, `message_id`, `market_id`, `order_type`, `order_id`, `reason` `order_not_found`) and `failed` (`message_id`, `message_type`, `height` of the latest block the engine failed to process it in; it stays queued), empty before that release, and `pending` (an order message it queued has no outcome indexed yet; the answer is then `no-store`, else cached for a minute). `ibc_transfers` are the cross-chain transfers it created (a `MsgTransfer`, a `MsgRecvPacket`) or settled (a relayer's acknowledgement or timeout, which may settle several), as on the account's cross-chain list, null when it has none; while one is `pending` the answer is `no-store` |
+| `GET /api/v1/txs/{hash}` | every column of the transaction (with `first_message` as on the list) plus `messages` (msg_index, type_url, sender, module, body, events) and `transfers` (seq, msg_index (null for the fee), kind `transfer`/`mint`/`burn`, sender, recipient, denom, amount in base units, `symbol`/`exponent` when the denom is known, `sender_label`/`recipient_label` `{name, kind}` when the address is labelled); the hash is 64 hex characters in any case (else 400); 404 when not indexed, which the UI shows as pending. `dex` is the order book outcome of its order messages, null when it has none: `placed` (the orders it rested on the book), `fills` (the fills it took, oldest first; since chain v8.3.0 each has `taker_order_id`, absent before), `cancelled` (the orders it cancelled, read from its `OrderCancelMessageEvent`s or, since chain v8.3.0, its own `OrderCanceledEvent`s; a v8.3.0 transaction is never `pending`), since chain v8.3.0 `refunds` (`height`, `order_id`, `market_id`, `order_type`, `amount` = the base amount not executed, `refund` = the coin sent back `{denom, amount}` or null when it rounded to zero and only dust was kept, `reason` `no_match`/`unfilled_remainder`/`below_min_amount`/`max_fills_reached`/`upgrade`; read from the transaction's own `OrderMessageRefundedEvent`s, whose `order_id` is its taker order, and, for a transaction of chain v8.2.x that the v8.3.0 upgrade block sent back, from that block's event, which also carries `message_id` = the old queue message id (equal to `order_id`); `message_id` is left out otherwise), empty before that release, `skipped_cancels` and `failed` (always `[]`: they belong to a design of chain v8.3.0 that no network ever ran, and are kept as empty arrays for one release so clients do not break, then removed), and `pending` (an order message it queued has no outcome indexed yet; the answer is then `no-store`, else cached for a minute). `ibc_transfers` are the cross-chain transfers it created (a `MsgTransfer`, a `MsgRecvPacket`) or settled (a relayer's acknowledgement or timeout, which may settle several), as on the account's cross-chain list, null when it has none; while one is `pending` the answer is `no-store` |
 | `GET /api/v1/ibc/channels` | every IBC channel by number, one page: `channel_id`, `port_id`, `state` (`open`, `closed`, `init`, `tryopen`…), `client_status` (its light client: `active`, `expired`, `frozen`; null until asked — an expired or frozen client carries nothing until governance revives it), `client_id`, `connection_id`, `counterparty_channel_id`, `counterparty` (as on a transfer), `escrow_address` (the ICS-20 account holding what was sent over it), `updated_at`; `no-store` |
-| `GET /api/v1/orders/{id}` | an order that rested on the book (`id` up to 24 digits, zero-filled): `order_id`, `market_id`, `owner`, `side`, `price`, `amount` (what rested, base units), `filled_amount`, `status` (`open`, `filled`, `cancelled`), `created_height`, `created_time`, `created_tx_hash` and `message_id` (null when unknown), `closed_height`, `closed_time`, plus `fill_count` and the newest 100 `fills`. 400 for anything but digits; 404 when not indexed; `no-store` |
+| `GET /api/v1/ibc/rate-limits?denom=&channel=` | the IBC rate limits of chain v8.3.0 with their usage in the current window, read live from the node's gRPC through a 30 s in-process cache that a background refresh keeps warm (one page: there are few): `{"supported", "items", "blacklisted_denoms"}`. An item is a limit of a denom over a channel: `denom`, `symbol`, `exponent`, `logo_url` (from the denoms table), `channel_id`, `counterparty` (as on a transfer), `window_hours`, `next_reset` (the next UTC hour after now that is a multiple of `window_hours`; null when `window_hours` does not divide 24, the module's window phase being unreadable then), `channel_value` (the denom's supply when the window started), `inflow`, `outflow`, and the `send` and `recv` sides: `max_percent`, `threshold` (channel_value × percent / 100, truncated as the module does), `net_flow` (this direction's flow minus the opposite one; negative when more went the other way), `used` (net flow floored at 0), `remaining` (threshold − net flow floored at 0: a transfer of exactly `remaining` passes, one unit more is refused), `used_pct` (one decimal, null for a threshold of 0), `enforced` (false only for a channel value of 0, which the module never refuses). A node from before v8.3.0 answers `{"supported": false, "items": [], "blacklisted_denoms": []}`; a node that fails to answer is a 502; `no-store` |
+| `GET /api/v1/orders/{id}` | an order that rested on the book (`id` up to 24 digits, zero-filled): `order_id`, `market_id`, `owner`, `side`, `price`, `amount` (what rested, base units), `filled_amount`, `status` (`open`, `filled`, `cancelled`, `merged`), `created_height`, `created_time`, `created_tx_hash` and `message_id` (null when unknown), `closed_height`, `closed_time`, since chain v8.3.0 `merged_from` (the id of the resting order this one replaced) and `added_amount` (what it added to it; `amount` is the merged total) on a merged order and `merged_into` (the id that replaced it) on an order with status `merged`, all null otherwise, plus `fill_count` and the newest 100 `fills`. 400 for anything but digits; 404 when not indexed; `no-store` |
 | `GET /api/v1/validators?status=bonded\|unbonding\|unbonded\|all&cursor&limit` | validators (all statuses by default): the bonded ones by `rank`, then the others by tokens; rank, moniker, operator_address, tokens, voting_power_pct, commission_rate, uptime, jailed, status, `logo_url` (the Keybase picture of its identity, null without an identity or a picture), `missed_blocks` and `signed_blocks_window` (the slashing signing info, null until synced), `recent_votes` (`{voted, of}`: how many of the last ten proposals whose voting ended — fewer while the chain has fewer — its account voted on, whatever the option; also on `/validators/{op}`), `offline` / `missed_in_a_row` / `last_signed_height` (also on `/validators/{op}` and the Hall of Fame: an active — bonded, unjailed — validator's blocks not signed in a row up to the live cursor, counted from the latest of its last signed block, its last `bonded`/`unjailed` event and the start of the watch, `offline` from ten; all three null outside the active set, `last_signed_height` also null when it signed nothing since the watch began — the live writer records each block's signers in `validators.last_signed_height`, migration 000021, without history). `last_signed_time` (the time of the `last_signed_height` block, null when unknown) and `jail` (also on `/validators/{op}`: `{height, time, reason}` for a currently jailed validator, null otherwise — the earliest `slashed` event after the latest `unjailed` one — the block that jailed it, `reason` `downtime` or `double_sign`; `height`/`time`/`reason` are null when the jail happened below the indexed range). `voting_power_pct` (share of the bonded tokens) and `uptime` (`1 − missed / window` of the slashing signing info) are percentages with five decimals; rank, voting power and uptime are null outside the active set (not bonded, or jailed: the slashing module stops counting there, so the figure would be stale); another status is a 400. The list also carries `summary`, the page's header from `chain_state`: `bonded_tokens`, `staked_share`, `reward_rate` (as in `/stats`), `unbonding_period` (seconds), `top5_share` (the five largest bonded validators' share of the bonded tokens, five decimals) and `max_validators` (the seats of the active set); each null until the chain state is synced |
 | `GET /api/v1/validators/hall-of-fame` | the Hall of Fame, in one page (`next_cursor` null): the bonded, unjailed validators whose account voted, whatever the option, on every one of the last four proposals whose voting ended (all of them while the chain has fewer; nobody while none ended) that missed at most ten blocks of the slashing signing window and that came back at most ten minutes after the halt of the last decided upgrade (`upgrade_recovery.seconds_back`; an upgrade is decided once its recovery is computed or once the commits read reach a block ten minutes after its halt, since a later return is too late anyway; a validator outside the set at that upgrade does not qualify; no such condition while no upgrade is decided, and a newer upgrade not decided yet doesn't count), by voting power ascending; items as in `/validators`, except that `recent_votes` counts on those four proposals. `rules` states the rule for clients to word it: `{proposals: 4, max_missed_blocks: 10, signed_blocks_window, max_seconds_back: 600, upgrade: {height, name}}` (the window null until synced, `upgrade` null while no upgrade is decided) |
 | `GET /api/v1/validators/{operator}` | every column of the validator (the list item plus account_address, consensus_address and key, description fields, tombstoned, jailed_until, commission limits and update time, min_self_delegation, self_delegation, delegator_count, missed_blocks, signed_blocks_window, first_seen_height/time, updated_at), `recent_blocks` (the last 10 it proposed), `events` (its last 20 `validator_events`, newest first, with `tx_hash` null for block-level and sync-found ones) and `votes` (the owner account's last 20 governance votes); 400 unless a `bzevaloper1…` address, 404 when not synced |
 | `GET /api/v1/validators/{operator}/blocks?cursor&limit` | the blocks it proposed, height descending, as the block list; empty without a consensus address |
 | `GET /api/v1/validators/stake-changes` | every validator's net stake change over the last 24 hours and the last 7 days: `{complete, as_of_height, items: {"<operator>": {"24h", "7d"}}}`, signed ubze strings (`"0"` for a window without net change); a validator without movements in the last 7 days is left out. Served from memory (see [Stake movements](#stake-movements)); `complete` is false while some height of the window is not indexed (the figures are then partial), and before the set is loaded (`as_of_height` 0, no items) |
 | `GET /api/v1/validators/{operator}/movements?page&limit` | the validator's stake movements of the last 7 days, newest first, from memory: `{complete, window_from, page, total, items}`, page from 1, `limit` 10 by default, at most 50; each item has height, tx_hash, time, `kind` (`delegate`, `undelegate`, `redelegate_in`, `redelegate_out`, `cancel_unbonding`, `create` = the initial self-stake), delegator, amount (ubze, positive) and `counterparty_validator` (`{operator_address, moniker}`, moniker null when unknown; null except on redelegations). `window_from` is null before the set is loaded; 400 unless a `bzevaloper1…` address or for a bad page/limit, 404 when not synced |
-| `GET /api/v1/modules` | `{"items": [{"address", "name", "module"}]}`: every module account the labels seed names (`labels` of kind `module`), by name; no pages. Cached `public, max-age=60`: only a migration's seed changes them |
+| `GET /api/v1/modules` | `{"items": [{"address", "name", "module", "retired"}]}`: every module account the labels seed names (`labels` of kind `module`), by name (`retired` is true for `nft`, `feeibc` and `txfeecollector_burner`, which chain v8.3.0 dropped but whose labels stay for history; `dao` is new); no pages. Cached `public, max-age=60`: only a migration's seed changes them |
 | `GET /api/v1/accounts/{address}` | `address`, `label` (`{name, kind}` or null), `first_seen` (`{height, time}` of its first signed transaction, null when the explorer never saw it), `last_seen_height`, `tx_count`, `activity_count`, then the live state read from the node: `balances` (`{denom, amount, symbol, exponent}`, symbol and exponent from `denoms`, null when unknown), `delegations` and `unbonding` (`{validator, moniker, amount}`, unbonding with `completion_time`, one item per entry), `rewards` (`{validator, coins}`), `total_staked` (base units of the bond denom) and `total_rewards` (coins), rewards truncated to whole base units, and `live: {available}`. 400 unless a `bze1…` address; an address the explorer never saw is a 200 with null `first_seen`. When the node cannot be read the answer is still a 200 with the indexed part, empty live lists, null `total_staked` and `live.available` false |
 | `GET /api/v1/accounts/{address}/activity?category=&denom=&incoming=&order=&after_height\|after_time&cursor\|page&limit` | what each transaction or block did to the address, newest first (height, then tx_index, a block's own row after its transactions): `time`, `height`, `tx_index` (the transaction's position in its block, −1 for a block-level row), `tx_hash` (null for a block-level row), `kind`, `category`, `is_signer`, `success`, `counterparty` (`{address, label, moniker}` when there is exactly one, else null), `deltas` (the net balance change per denom, fee included, as balances with symbol and exponent), `msg_types`, `details` (the typed events naming the address on block-level rows, else null) and `fee` (when the address signed or paid the transaction, else null). `category` filters on `sent`, `received`, `staking`, `dex`, `governance`, `tokens`, `rewards`, `burner`, `cross_chain` or `other`; anything else, or an address that is not `bze1…`, is a 400; no activity is an empty list. `denom` (exact base denom, URL-encoded: `ubze`, `factory/bze1…/name`, `ibc/…`) keeps the rows whose `deltas` hold that denom (the fee included, so a row that only paid the fee in it counts), combines with `category`, `cursor`, `page` and `limit`, and with `page` makes `total` count the filtered rows; an invalid denom is a 400 (`denom is not valid`), an unknown valid one an empty list. It is served by a GIN index on `account_activity.deltas`. `incoming=true` (anything else is a 400) keeps the rows of a successful transaction in which the address's balance rose in some denom and a message paid it: a bank send or multi-send to it, one of those run through authz, or a cross-chain receipt for it; a row that only names the address, or a refund of a cross-chain send, is left out. It combines with `category`, `cursor`, `page` and `limit`; with `denom` the balance has to have risen in that denom. It is served by a partial index on `account_activity`. `page=<n>` (n ≥ 1, else 400; not with `cursor`) skips the newest `(n−1)·limit` rows and adds `total`: the address's row count (`activity_count`, 0 when the explorer never saw it) or, with `category`, that category's count; a page past the end is an empty list with the total; `next_cursor` still leads to the older rows. Without `page` there is no `total`. `order=asc` (`desc`, the default, is the order above; anything else is a 400) lists the same rows oldest first (height, then tx_index, ascending) from exactly one start: `after_height=<h>` (the rows above height h, none of h itself), `after_time=<RFC 3339>` (the rows at or after that block time) or `cursor` (the previous oldest-first page's `next_cursor`, the key of its last row); none or two of them is a 400, as is `page` with `order=asc` and `after_height`/`after_time` without it. The filters combine as above and there is no `total`. The keyset walks the same indexes backward, so an `after_height` or `cursor` page costs the same at any depth; an `after_time` page reads the address's rows from its oldest one up to that time, so it is meant for a first page, followed by cursors |
-| `GET /api/v1/accounts/{address}/orders?status=&cursor&limit` | the orders the address rested on the book, newest first (created height, then id), as the order route without fills; `status` filters on `open`, `filled` or `cancelled`. A taker order that filled completely never rested, so it is only in the fills. 400 unless a `bze1…` address or a known status |
+| `GET /api/v1/accounts/{address}/orders?status=&cursor&limit` | the orders the address rested on the book, newest first (created height, then id), as the order route without fills; `status` filters on `open`, `filled`, `cancelled` or `merged`. A taker order that filled completely never rested, so it is only in the fills. 400 unless a `bze1…` address or a known status |
 | `GET /api/v1/accounts/{address}/ibc?direction=&cursor&limit` | the cross-chain transfers the address sent (`direction=out`), received (`in`) or both (no direction), newest first (creating transaction, then channel number and sequence): `channel_id` (BZE's side), `sequence`, `direction`, `status` (out: `pending`, `delivered`, `refunded_rejected`, `refunded_timeout`; in: `received`, `rejected`), `expired` (pending past `timeout_time`, waiting for the relayer to bring the timeout back), `sender`, `receiver`, `denom` (the BZE denom sent; for an inbound transfer the packet denom before BZE's `ibc/` hash), `amount`, `memo`, `counterparty` (`{chain_id, pretty_name, logo_url, explorer_account_url, explorer_tx_url}` from the chain registry, the templates with `${accountAddress}` / `${txHash}`; null fields when unknown), `created_height`/`created_tx_hash`/`created_time`, `timeout_height` (`revision-height`, null for none), `timeout_time`, `result_height`/`result_tx_hash`/`result_time` (null while pending) and `ack_error` (the other chain's error, or `blocked inbound denom`). 400 unless a `bze1…` address or a known direction |
 | `GET /api/v1/accounts/{address}/fills?cursor&limit` | the fills where the address is the maker or the taker, newest first (height, then seq): `height`, `time`, `order_id` (the resting order), `market_id`, `side` (of the resting order), `price`, `amount`, `maker`, `taker`, `taker_tx_hash` and `taker_message_id` (null when unknown). 400 unless a `bze1…` address |
 | `GET /api/v1/accounts/{address}/open-orders` | what the address has locked in open DEX orders: `source` (`index` or `node`, for debugging), `height` (the height the answer describes), `orders_count`, `markets_count` and `assets`, one per locked denom sorted by denom: `denom`, `amount` (base units, a string), `orders_count` and `markets` (largest amount first: `market_id`, `base`, `quote`, `amount`, `orders_count`). A sell locks its remaining amount of the base denom, a buy trunc(remaining × price) of the quote denom, truncated per order as the chain does, so a market's `orders_count` under an asset counts only the orders locking that asset. Read from the orders table when its history is complete, from the node otherwise (see Open orders below); cached 4 s per address (the UI's live poll); no-store. An account without open orders has empty `assets` and zero counts. 400 unless a `bze1…` address; 502 when neither node answers |
 | `GET /api/v1/tokens?kind=native\|factory\|ibc\|lp\|unknown&cursor&limit` | every denom by kind (native, factory, ibc, lp, unknown) then symbol: denom, symbol, name, kind, exponent, supply (base units), holders_count (owners of at least one display unit, null until the holders job), price_usd (the prices job's USD price: the DEX price chain, else CoinGecko by chain-registry id, see "Prices" under State sync; null until the prices job and for a denom neither prices), `price_source` (`dex` or `coingecko`, null while unpriced), price_change_24h_pct (`ubze` only: BZE's 24-hour change in percent, four decimals, from the BZE/USDC pool's ticker; null for every other denom), halted, logo_url, `origin_chain` (an IBC denom's `{chain_id, name, logo_url, status}`, name, logo and status (`live`, `upcoming`, `killed` = shut down) from the chain registry and null for a chain it does not know; null for other denoms and until the denom's channel is known), `ibc_hops` (an IBC denom's number of hops, the port/channel pairs of its path; null for other denoms and until traced), `via_chain` (a multi-hop IBC denom's first hop chain, the counterparty of the BZE channel, shaped like `origin_chain`; null for one hop and other denoms), `lp_pair` (an LP denom's pool assets `{base, quote}`, both denoms; null for other denoms and when unknown), `created_time` (the block time of its `created` token event, null without one), `ibc_channel` (BZE's channel of an IBC denom's first hop: `{channel_id, state, client_status}`; null for other denoms and until known), `stranded` (an IBC denom that can no longer travel back: its channel closed, its client expired or frozen, or its origin or via chain `killed`); another kind is a 400 |
-| `GET /api/v1/tokens/{denom}` | every column of the denom (the list item plus description, the IBC origin fields, creator and admin with their labels (admin null once renounced), created_height/tx_hash/time from its `created` event, website, markets, raw bank `metadata`, updated_at), `events` (its last 20 token events, newest first), `events_next_cursor` and `transfers_24h` (`{count, amount}`: the transfers rows of the denom in the 24 hours before the latest indexed block, like `txs_24h` on `/stats`, the amount summed in base units as a string; read through the `(denom, height)` index); the denom is URL-encoded (`factory%2Fbze1…%2Fuhoney`) since it contains `/`; 404 when unknown |
+| `GET /api/v1/tokens/{denom}` | every column of the denom (the list item plus description, the IBC origin fields, creator and admin with their labels (admin null once renounced), created_height/tx_hash/time from its `created` event, `mintable` (false once minting is off for good; null for non-factory tokens and until a v8.3.0 node was read) and `config` (a factory token's `{community_pool, community_pool_label, transfer_fee, gas_surcharge}`, ratios as decimal strings, pool null for none or a module account; null when unknown), website, markets, raw bank `metadata`, updated_at), `events` (its last 20 token events, newest first), `events_next_cursor` and `transfers_24h` (`{count, amount}`: the transfers rows of the denom in the 24 hours before the latest indexed block, like `txs_24h` on `/stats`, the amount summed in base units as a string; read through the `(denom, height)` index); the denom is URL-encoded (`factory%2Fbze1…%2Fuhoney`) since it contains `/`; 404 when unknown; `rate_limits`: the denom's IBC rate limits as on `/ibc/rate-limits` (empty list when it has none), from the last good cached read (never a node call, so a cold cache or a node outage gives an empty list) |
+| `GET /api/v1/tokens/{denom}` of an LP denom, `pool` | the pool's price state (null for other denoms, when no pool has the LP denom, and when the node cannot answer): `pool_id`, `reserves` (`base`/`quote`: denom, symbol, exponent, reserve in base units), `price` (`{chain, display}`: quote reserve over base reserve, as the chain's `poolPrice` computes it, in chain units and in display units; null for an empty pool), `avg_price` (`{chain, display}` of the chain's moving average from the `PoolPriceAverage` query, null when the node has none: NotFound or Unimplemented before v8.3.0), `avg_last_height`, `drift_pct` (\|price − avg\| / avg in percent, one decimal; null without a price or with an average of 0), `half_life_blocks`, `fee_max_drift_pct` and `module_max_drift_pct` (the `feeMaxPriceDrift` and `moduleMaxPriceDrift` params in percent), `fees_in_bze` (drifted against `feeMaxPriceDrift`: fees paid in the pool's token are charged in BZE) and `module_swaps_held` (drifted against `moduleMaxPriceDrift`: the fee collector's swap and the burner's liquidity move are refused with `ErrPoolPriceDrift`). Both flags are computed exactly as the chain's `poolPriceDrifted` (strict `>` on \|spot − avg\| against limit × avg in `LegacyDec`: exactly at the limit is not drifted; no price or an average of 0 counts as drifted) and are null for a pool without the native denom and without an average. The explorer's spot comes from the pool list read at most every 10 s (the averages likewise, one query per pool), so it can lag the chain by a few seconds and a flag can differ from the chain's for that long |
 | `GET /api/v1/tokens/{denom}/events?cursor&limit` | the denom's token events, newest first: height, tx_index, seq, tx_hash (null for a block-level halt), kind, actor (and `actor_label`), amount, details, time |
 | `GET /api/v1/tokens/{denom}/transfers?cursor&limit` | every indexed move of the denom, newest first: height, tx_index, tx_hash, time, `msg_type` and the transfer as on the transaction page. `msg_type` is the `type_url` of the row's message (by `msg_index`), read from the stored messages when the route answers: for an authz `MsgExec` the type its inner messages share, `MsgExec`'s own type when they differ; null for the fee and the block's own rows (no message) |
 | `GET /api/v1/prices` | `{"prices": [{denom, price_usd, price_source, price_change_24h_pct, updated_at}]}`: every denom with a price, by denom, as the prices job last wrote it (no computation at request time): `price_usd` and `price_change_24h_pct` decimal strings as on the tokens routes (the change is `ubze`'s only, null for the rest), `price_source` `dex` (the DEX price chain: the USDC pool's spot price, else the last trade; the USDC route first, the BZE route only without one) or `coingecko` (by chain-registry id), `updated_at` the job's last write. The dapps' own price math can move to this route. `public, max-age=60` |
@@ -388,13 +391,23 @@ every later route follows:
 | `GET /api/v1/proposals/{id}` | the list item plus summary, metadata, proposer (and `proposer_label`), message_types, `messages` (proto JSON; a legacy content inside its `MsgExecLegacyContent`), total_deposit, tally_bonded_tokens, tally_updated_at, submit_height and submit_tx_hash (null for a proposal submitted below the indexed range), resolved_height, `validators_voted` (`{voted, total}`: bonded validators whose owner voted, of all bonded validators), `votes_count` (the accounts that voted), `active_set` (`{height, size, non_voters_count}`: the CometBFT set the tally counted, its size and how many of it did not vote; null until recorded, always null for a proposal that never had a tally), `upgrade` (a passed software upgrade: `{height, halt_time, resume_time, watched, downtime_seconds}`, the plan height, when the chain halted and resumed, whether the halt watch saw it and the halt's length; the times null until read; null for any other proposal) and updated_at; 404 when unknown |
 | `GET /api/v1/proposals/{id}/votes?option=yes\|no\|abstain\|no_with_veto\|weighted&voter=validators&cursor&limit` | every vote the explorer indexed (the chain deletes them once tallied), newest first (`voter=validators` keeps the votes of accounts owning a validator), one per voter (the latest): voter (and `voter_label`), option (null for a split vote; `weighted` lists those), options (the weights as SDK v0.50 encodes them), height, tx_index, tx_hash, time, and for a validator owner `validator` (moniker), `validator_operator` and `voting_power_pct` (its current share), null for other voters; `source` is `event`, or `archive` for a vote the snapshots command read from the state before the tally (historical: tx_index -1, tx_hash null) |
 | `GET /api/v1/proposals/{id}/non-voters?cursor&limit` | the validators of the set the proposal's tally counted that did not vote (see State sync, Proposals' non-voters), by voting power descending then consensus address: `operator_address` and `moniker` (null when no validator is known with the address), `consensus_address` (upper-case hex), `voting_power` (consensus power at the tally) and `power_pct` (share of the set's power, five decimals); `no-store`; an empty list until the set is recorded; 404 when the proposal is unknown |
-| `GET /api/v1/upgrades/live` | while the chain is halted for a passed software upgrade (the halt watch is armed: the node sits at U−1 or U with a block older than 30 s), what its latest poll of `/consensus_state` saw: `halted: true`, `height` (U), `halt_height` (U+1), `proposal_id`, `name`, `round`, `halted_since` (the node's latest block time), `checked_at`, consensus powers as strings `total_power`, `back_power`, `prevote_power`, `precommit_power` (the chain resumes once precommits pass two thirds), and `members`, the set at U+1 by power: `consensus_address`, `operator_address` and `moniker` (null when unknown), `voting_power`, `back` (voted at U+1, any round), `prevote`/`precommit` (in the current round); `{"halted": false}` otherwise, including when the watch is off or the explorer is merely behind; served from memory, `no-store` |
-| `GET /api/v1/upgrades/{height}` | the software upgrade planned at that height (see State sync, Upgrade recovery): height, proposal_id, name, `halt_time`, `resume_time`, `downtime_seconds`, `watched`, `active_set_size`, `window_end_height` (the last height read), `computed_at` (null while still reading), and `members`, every validator of the set at height+1 sorted by `back_time` (null last), then power: `operator_address` and `moniker` (null when unknown), `consensus_address`, `voting_power`, `power_pct`, `back_time`, `back_source` (`halt_vote` or `commit`), `vote_time` (its own time on that vote or signature), `seconds_back` (after the halt), `first_signed_height` and `blocks_needed` (commit only); `no-store`; 404 when no passed upgrade is planned there |
+| `GET /api/v1/upgrades/live` | while the chain is halted for a passed software upgrade (the halt watch is armed: the node sits at U−1 or U with a block older than 30 s), what its latest poll of `/consensus_state` saw (while the node has block U and consensus is still at U, because the validators have not restarted yet: round 0, every member's `back`, `prevote` and `precommit` false; the last answer is kept while the node does not respond): `halted: true`, `height` (U), `halt_height` (U+1), `proposal_id` (null for an emergency halt), `name`, `kind` (`governance` or `emergency`), `reason` and `scheduled_by` (an emergency halt's, else null), `round`, `halted_since` (the node's latest block time), `checked_at`, consensus powers as strings `total_power`, `back_power`, `prevote_power`, `precommit_power` (the chain resumes once precommits pass two thirds), and `members`, the set at U+1 by power: `consensus_address`, `operator_address` and `moniker` (null when unknown), `voting_power`, `back` (voted at U+1, any round), `prevote`/`precommit` (in the current round); `{"halted": false}` otherwise, including when the watch is off or the explorer is merely behind; served from memory, `no-store` |
+| `GET /api/v1/upgrades/{height}` | the software upgrade planned at that height (see State sync, Upgrade recovery): height, proposal_id (null for an emergency halt), name, `kind` (`governance` or `emergency`), `reason`, `scheduled_by`, `scheduled_tx_hash` (an emergency halt's; the transaction null when governance ran it), `superseded_by_height` (a governance plan an emergency halt replaced on chain: never halted for), `halt_time`, `resume_time`, `downtime_seconds`, `watched`, `active_set_size`, `window_end_height` (the last height read), `computed_at` (null while still reading), and `members`, every validator of the set at height+1 sorted by `back_time` (null last), then power: `operator_address` and `moniker` (null when unknown), `consensus_address`, `voting_power`, `power_pct`, `back_time`, `back_source` (`halt_vote` or `commit`), `vote_time` (its own time on that vote or signature), `seconds_back` (after the halt), `first_signed_height` and `blocks_needed` (commit only); `no-store`; 404 when no passed upgrade is planned there |
 | `GET /api/v1/proposals/{id}/deposits?cursor&limit` | every deposit, the initial one included, newest first: depositor (and `depositor_label`), amount (coins), height, tx_index, tx_hash, time and `source`: `event`, or `archive` for a depositor's total the snapshots command read from the state before the tally (historical: tx_index -1, tx_hash null; left out once that depositor's transactions are indexed) |
+| `GET /api/v1/daos?type=static_list\|stake&admin=<bze1…>&member=<bze1…>&source=<sr/{id}\|dr/{denom}>&pending_admin=<bze1…>&q=<text>&cursor&page&limit` | every DAO (chain v8.3.0 `x/dao`), newest first, from `explorer.daos`: id, name, type, address, admin (and `admin_label`), `self_governed` (the DAO is its own admin), `pending_admin` (the address nominated as next admin, null when none), created_time, `proposals_open`; member counts and the electorate are live data and not in the list. Filters combine with AND. `admin` lists the DAOs an account administers, the self-governed ones left out. `member` lists the DAOs whose current member list holds the address (static-list DAOs). `source` (repeatable, at most 20 values, OR-ed) lists the DAOs whose current electorate uses one of the sources, `sr/{reward_id}` for a staking reward or `dr/{staking_denom}` for a Denom Reward (a stake DAO's electorate; the dapp sends the sources the wallet stakes in). `pending_admin` lists the DAOs with a nomination pending for the address (a person, or a DAO that must accept). `q` is a case-insensitive substring of the name (2 to 100 characters after trimming; `%`, `_` and `\` are literal). Addresses are `bze1…` and compared in lowercase; an invalid address, a malformed or more than 20 `source`, a `q` outside 2 to 100 characters or an unknown `type` is a 400. `page` (1-based, not with `cursor`: both is a 400) lists numbered pages and adds `total`, the number of DAOs the same filters match across every page (without `page` there is no `total`); a page past the end is empty with the real total, and a node without `x/dao` answers an empty page with `total` 0. `next_cursor` is set as in cursor mode. Members, sources and pending nominations are the current state, replaced at each resync of the DAO. `supported` is false while the node does not run `x/dao` yet (a node before v8.3.0 answers Unimplemented): the list is then empty, not an error. `no-store` |
+| `GET /api/v1/daos/{id}` | the indexed row (address and its `address_label` "DAO #id · name", created_height, created_tx_hash, creator, updated_height) with the chain's DAO as `live` (`available`; admin, pending_admin, description, `config` with the ratios as decimal strings, durations in seconds and coins as `{denom, amount, symbol, exponent}`, members, electorate, created_at; a stake DAO also `electorate_stake`: `sources` (one per staking reward `sr_id` or denom reward `dr_denom`, with its staking denom and `staked_amount`) and `voting_stake`, their sum, the chain's electorate stake), `controller` (`{address, label, end_reason, path}` from the chain's DaoController, null while `live.available` is false) and `treasury` (the DAO address's balances, empty while unavailable). `proposals_open` is the list's count (proposals in `voting`, not cleaned up); `proposals_total` counts every proposal the index holds for the DAO, whatever its status, the cleaned-up ones included and the placeholder rows (status null: a deposit release or a cleanup indexed without the submission and the settle) left out, so it equals the sum of the proposals list's `status_counts` (both 0 for a DAO only the chain has yet). A failed or unsupported node read is a 200 with `live.available` false; 404 when the chain and the index both lack the DAO. `no-store` |
+| `GET /api/v1/daos/{id}/history?cursor&page&limit` | the changes made to a DAO, newest first, from `explorer.dao_events`: height, tx_index and msg_index (-1 at block level, a change governance made), seq, `type` (`EventDaoCreated`, `EventAdminExecuted`, `EventAdminNominated`, `EventAdminChanged`, `EventAdminNominationWithdrawn`, `EventDaoConfigUpdated`, `EventDaoMetadataUpdated`, `EventDaoElectorateUpdated`, `EventDaoMembersUpdated`), `attrs` (the event's attributes), tx_hash (null at block level), time. `page` (1-based, not with `cursor`: both is a 400) lists numbered pages in the same order and adds `total`, the number of the DAO's events (without `page` there is no `total`); `next_cursor` is then null and a page past the end is empty with the real total; 404 when the DAO is unknown |
+| `GET /api/v1/daos/{id}/proposals?status=active\|voting\|rejected\|executed\|execution_failed\|expired\|cancelled&cursor&page&limit` | a DAO's proposals, newest (highest id) first, from `explorer.dao_proposals`: id, dao_id, title, status, proposer (and `proposer_label`), expedited, submit_time, voting_end, yes/no/abstain and denominator (strings: base units of the stake denom for a stake DAO, member votes for a static-list DAO), settled_height and `message_types` (the `@type` of each message). `status` repeats (OR-ed); `active` stands for `voting` and `execution_failed`; an unknown value is a 400. `page` (1-based, not with `cursor`: both is a 400) lists numbered pages active first: `voting` by soonest `voting_end` (a missing one last) then id, then `execution_failed` newest first, then every other newest first; it adds `total`, the number of proposals the `status` filter matches, and `status_counts`, an object with every status (`voting`, `rejected`, `executed`, `execution_failed`, `expired`, `cancelled`) and the DAO's number of proposals in it, 0 included, whatever the `status` filter (without `page` neither is present). `next_cursor` is then null and a page past the end is empty with the real total. Counts, totals and page rows include the cleaned-up proposals, as the cursor list does, but leave out the placeholder rows (status null, no title), which only the cursor list keeps; 404 when the DAO is unknown. `no-store` |
+| `GET /api/v1/dao-proposals?status=voting\|rejected\|executed\|execution_failed\|expired\|cancelled&cursor&limit` | the proposals of every DAO, from `explorer.dao_proposals`, each item as in a DAO's proposals list plus `dao` (`{id, name, type}`, null while the submission is not indexed). `status` is repeatable; with `status=voting` alone it is the open proposals, soonest `voting_end` first (then id; a proposal the chain cleaned up is not open), with any other `status` (or none, or a mix) newest (highest id) first; a placeholder row without a status is never listed. An unknown `status` or a bad cursor is a 400. `supported` as for the DAOs list. `no-store` |
+| `GET /api/v1/dao-votes?voter=<bze1…>&cursor&limit` | the ballots an address cast across DAOs, newest first (block height, then proposal id), from `explorer.dao_votes`: `proposal` (`{id, title, status, voting_end}`, null fields while the proposal is not indexed), `dao` (`{id, name}`, null likewise), `option`, `weight` (when cast), `effective_weight` (weight less the ballot reductions indexed after the ballot, floored at 0, as in a proposal's votes), height, tx_hash, time. `voter` is required (a missing or invalid address is a 400). `supported` as for the DAOs list. `no-store` |
+| `GET /api/v1/dao-proposals/{id}` | one DAO proposal (ids are global, not per DAO; `status` is null on a placeholder row whose submission and settle are not indexed): the list item plus `dao` (`{id, name, type}`, null while its submission is not indexed), summary, `msgs` (the `MsgSubmitProposal` body's messages, proto JSON), submit_height, submit_tx_hash, `pinned_config` (the DaoConfig pinned at submission, proto JSON; null when the state sync never saw the proposal on chain), tally_updated_at, `voting_ended` (voting and now ≥ voting_end), `expedite_settleable` (the node's answer at the last refresh, false once not voting), retry_deadline (execution_failed), settled_tx_hash (of the latest settle: first settle, retry or expiry), expedited_early, executed and execution_error (the latest run), `settles` (every settle, oldest first, from `explorer.dao_proposal_settles`; `[]` when the proposal was never settled; each `{height, tx_hash, time, status, executed, execution_error, expedited_early}`: `tx_hash` null for a settle run at block level, `time` the block time (RFC 3339, UTC), `status` the status the settle produced (`rejected`, `executed`, `execution_failed` or `expired`), `executed` the outcome of this settle's run of the messages (null when it ran nothing: `rejected`, `expired`), `execution_error` the run's error (null unless it failed), `expedited_early` a boolean; the list endpoints have no `settles`), deposit_refunded/deposit_destination/deposit_amount, cancelled_height, cleaned_height, `votes_count`, `weight_denom` (`{denom, symbol, exponent}` of a stake DAO's voting stake, read live; null for a static-list DAO or when the node cannot tell) and `checks` (`{regular: {quorum_met, threshold_met, passes}, expedite: {quorum_met, yes_met, passes} \| null}` over the stored tally and the pinned config with the chain's exact rule, big-integer cross-multiplication; null without a pinned config or a tally). `no-store` |
+| `GET /api/v1/dao-proposals/{id}/votes?option=yes\|no\|abstain&cursor&page&limit` | a DAO proposal's ballots (one per voter: a revote replaces it), heaviest `effective_weight` first, then by voter: voter (and `voter_label`), option, `weight` (when cast), `effective_weight` (weight less the ballot reductions indexed after the ballot, floored at 0), height, tx_hash, time; `weight_denom` as on the proposal. The cursor is text (the weight may exceed int64). `page` (1-based, not with `cursor`: both is a 400) lists numbered pages in the same order and adds `total`, the number of ballots the `option` filter matches, and `option_counts`, `{"yes": n, "no": n, "abstain": n}`, the ballots per option whatever the filter (without `page` neither is present); `next_cursor` is then null and a page past the end is empty with the real total. 404 when the proposal is unknown. `no-store` |
 | `GET /api/v1/search?q=` | `{"results": [{"type", "id", "label"}]}`: digits find an indexed block, 64 hex characters an indexed transaction, a `bze1…` address an account (always returned, with `indexed` true or false), a `bzevaloper1…` address a known validator; any other text of two characters or more the validators whose moniker contains it and the labelled accounts whose name contains it (any case, five of each, validators first, accounts labelled by name); no match is an empty list; an empty `q` is a 400 |
 | `GET /api/v1/stats` | the home tiles, from the indexed blocks and transactions and the `chain_state` rows (no node call): `latest_height`, `latest_time`, `avg_block_time_ms` (the average `block_time_ms` of the last hour) and `txs_24h` (transactions of the last 24 hours), both windows measured back from the latest indexed block; `block_time_windows`, the average block time over the last 10,000, 30,000, 50,000 and 100,000 blocks in that order (`[{blocks, from_height, avg_block_time_ms}]`: (time of the latest indexed block − time of block `from_height`) ÷ `blocks`, whole milliseconds, read from the two blocks by height; `avg_block_time_ms` null when block `from_height` is not indexed or below 1; `[]` before the first block), for estimates further ahead than the one-hour `avg_block_time_ms`; `bonded_tokens`, `supply` and `community_pool` (whole base units of `ubze`), `staked_share` (bonded over supply), `inflation`, `reward_rate` (inflation × (1 − community tax) ÷ staked share: the yearly staking reward before commission), all three percentages with five decimals; `validators` (`{active, total}`), `max_validators`, `unbonding_period` (seconds), `price_usd` and `price_change_24h_pct` of `ubze` (null until the prices job); `daily`, the stored days of the last 30 closed UTC days (`?days=` from 1 to 365, otherwise a 400), oldest first, a day without indexed blocks absent; and `today`, the current UTC day so far computed live with the same query (null while it has no indexed block). Each day is `{day, blocks, txs, txs_failed, active_addresses, new_addresses, transfers, fees, avg_block_time_ms}` (see Daily statistics under State sync). Every chain-state field is null until its row exists |
-| `GET /api/v1/params` | the live parameters of every module the parameters page shows (txfeecollector, staking, mint, distribution, slashing, gov, tradebin, tokenfactory, rewards, burner, cointrunk), keyed by module: `{"<module>": {"params": <proto JSON as the node answers>, "last_change": {"height", "time", "proposal_id"} \| null}}`. Values are read from the local node's gRPC through a 30 s in-process cache, so the page never disagrees with the chain; `last_change` is the module's latest recorded change (null before one), its `proposal_id` null for a change no proposal explains. A module the node fails to answer is left out; none answering is a 502 |
+| `GET /api/v1/params` | the live parameters of every module the parameters page shows (txfeecollector, staking, mint, distribution, slashing, gov, tradebin, tokenfactory, rewards, burner, cointrunk, dao, guardian: 13 modules), keyed by module: `{"<module>": {"params": <proto JSON as the node answers>, "last_change": {"height", "time", "proposal_id"} \| null}, …, "chain": {"v830": bool}}`; `chain.v830` is true when the node answers the guardian params, which exist from chain v8.3.0 on. Values are read from the local node's gRPC through a 30 s in-process cache, so the page never disagrees with the chain; `last_change` is the module's latest recorded change (null before one), its `proposal_id` null for a change no proposal explains. A module the node fails to answer is left out, silently when the node does not have it (`dao` and `guardian` on a v8.2.x node answer Unimplemented); none answering is a 502 |
 | `GET /api/v1/params/halted-denoms` | the denoms governance halted on the DEX (tradebin `MsgHaltDenoms`; no trading, swaps, new pools or fee payment in them), as the node lists them: `{"items": ["<denom>", …]}`, empty when none. Not a module parameter (tradebin keeps them in a store of their own) but the parameters page lists them; read in one page from the local node's gRPC through the same 30 s cache. A node from before the halt answers an empty list; a node that fails is a 502 |
+| `GET /api/v1/emergency` | whether any emergency measure of chain v8.3.0 is in force, read live from the local node's gRPC at one height (the node's latest, every query pinned with `x-cosmos-block-height`), cached 15 s with concurrent misses sharing one read: `supported` (false on a node from before v8.3.0, whose guardian query answers Unimplemented; every list is then empty), `height`, `active` (any list non-empty, automation paused or an emergency halt scheduled; a governance upgrade plan is not an emergency), `guardian` (`address`, `label` and `label_kind` from the labels table, both null when the address has no label; `dao` marks a DAO; the whole object null when unset), `automation_paused`, `closed_channels` (`channel_id`, `counterparty_chain_id`, `counterparty_chain_name`), `blocked_denoms` and `halted_denoms` (`denom`, `symbol`, `exponent`, `logo_url` from the denoms table), `disabled_messages` (type URLs of the circuit breaker), `plan` (`name`, `height`, `info`, `emergency`: the name starts with `emergency-halt-`; null when none). A failing node query is a 502; `no-store` |
+| `GET /api/v1/emergency/actions?cursor&limit` | the emergency actions and their undos, newest first, from four sources merged by height: (1) the successful transaction messages of `/bze.guardian.v1.*` (the guardian's own powers; `by` is `guardian`), (2) the block-level guardian events of governance-executed guardian messages (`bze.guardian.v1.*Event`; `by` is `governance`), and (3) the messages of **passed governance proposals** of the four types only governance can run: tradebin `MsgHaltDenoms`/`MsgUnhaltDenoms`, `/cosmos.circuit.v1.MsgResetCircuitBreaker` and guardian `MsgUpdateParams` (the governance module cannot sign a transaction and these emit no stored event, so no other source has them; one row per matching message, at the proposal's `resolved_height`, `signer` = the governance module account), and (4) the same messages **run inside another message**: by an authz `MsgExec` or a DAO's `MsgAdminExecute` in a successful transaction, or by an executed DAO proposal (`dao_proposals.status = 'executed'`; a failed execution lists nothing) at its settle, which the indexer unwraps into `emergency_nested_actions` with the same unwrapping as the other nested rows (a wrapper inside a wrapper is unwrapped too and named by the outermost one); `by` is `guardian`, `signer` the inner message's signer or authority, `tx_hash` the wrapper's (the settle's) transaction. Item: `height`, `time`, `tx_hash` (null for a block-level row and a proposal's message), `action` (`tighten_rate_limit`, `block_denom`, `unblock_denom`, `disable_messages`, `enable_messages`, `halt_trading`, `unhalt_trading`, `halt_chain`, `pause_automation`, `resume_automation`, `close_channel`, `reopen_channel`, `set_guardian`), `by` (`guardian` or `governance`), `signer`, `details` (the message body, with `proposal_id` added for a proposal's message, or the event attributes) `proposal_id` (the passed proposal that executed the action, else null: the UI links it) and `via` (null unless source (4): `{"kind": "authz", "grantee"}` with the `MsgExec`'s signer, or `{"kind": "dao", "dao_id", "proposal_id"}` with the DAO proposal, null for a `MsgAdminExecute`). Within a block the rows are ordered transactions, block events, proposals' messages, then the nested actions (by wrapper transaction, message and inner position); the cursor is the height and that position. Available without a gRPC address (the live route is not); `no-store` |
 | `GET /api/v1/status` | `{"live_fill": {"healthy", "checked_at", "db_height", "safe_height", "node_height", "archive_height"}, "back_fill": {"status", "oldest_height"}}`, always 200 and `no-store`; before the first check `healthy` is false and `checked_at` null; a height that could not be read is null. `db_height` can pass a block the live indexer gave up on; `safe_height` is `db_height` held below the lowest such block. It speaks only for the block data of the live indexer: the state-sync tables, and failures recorded under another source (`backfill`, `reindex`), do not move it. A height that is never repaired holds `safe_height` indefinitely. It is released when `bze-scan reindex --failed` writes the height, which sets `resolved_at`, when the block is written some other way, or when an operator sets `resolved_at` on the row of a height that cannot be recovered |
 
 The status checker runs inside `serve` (with or without the indexer): it
@@ -820,6 +833,16 @@ bze-scan migrate version    # print the current version (0 when none)
   own transaction (a migration file runs in one), then deletes the row; an
   interrupted run resumes at the next `up`, and once the row is gone the
   step reads nothing.
+  `order_refund_index` (after `params_v830`) builds
+  `idx_block_events_order_refund` of migration 000031 without blocking the
+  writes to `block_events`: a partitioned table cannot be indexed
+  `CONCURRENTLY` and a migration runs in one transaction, so each partition
+  gets `<partition>_order_refund_idx` with `CREATE INDEX CONCURRENTLY`, then
+  the index on `block_events` is created and attaches them (no build). An
+  invalid index an interrupted build left is dropped and built again, so the
+  next `up` resumes; once the index is valid the step only drops
+  `idx_block_events_order_outcome` (migration 000022), which it replaces. A
+  database where migration 000031 already built the index keeps it.
   The fifth, `swaps`, is `trades.CatchUp` (`internal/trades`; given to
   `migrations.Open` by its callers, since it writes through the writer,
   which imports `migrations`): it numbers the stored trades from the cursor
@@ -884,6 +907,14 @@ Runs inside `serve` unless `INDEXER_ENABLED=false`. One per database.
   next pass resumes at the same height. So a node restart, even in the
   middle of a catch-up, never turns into recorded failures. A node that
   answers `/status` but not a height is a failed attempt at that height.
+- The node's tip is never recorded. When the three attempts fail at a height
+  that is not below the node's `latest_block_height` (checked with one more
+  `/status` call), the pass ends without recording it or moving the cursor,
+  and the next notification resumes at it. This is a chain halt: with an
+  `x/upgrade` plan the node has stored block U but the application never
+  finished it, so `/block_results?height=U` fails until validators restart
+  on the new binary and the chain moves on. A height that keeps failing is
+  recorded on the first pass after the node has gone past it.
 - Seen vs canonical commits. A height is usually indexed while it is the
   node's tip, and then `/commit` answers the node's *seen* commit
   (`"canonical": false`): only the precommits that arrived before the node
@@ -999,10 +1030,18 @@ the longest repeated run wins. Transactions' own events are not affected.
 ### Transactions and messages
 
 Transactions are decoded with the chain's own Go types: the backend imports
-`github.com/bze-alphateam/bze` (pinned to the v8.2.0 release line, a superset
-of the messages mainnet accepts today) and builds its codec from the chain's
-app configuration without starting the app, plus the IBC modules the chain
-registers by hand. `go.mod` repeats the chain's `replace` directives.
+`github.com/bze-alphateam/bze` (pinned by commit to the v8.3.0-rc1 release
+line, Cosmos SDK 0.53 and ibc-go v10: a superset of the messages mainnet
+accepts today) and builds its codec from the chain's app configuration without
+starting the app, plus the IBC modules the chain registers by hand. `go.mod`
+repeats the chain's `replace` directives. The codec also registers `x/group`
+and `x/nft`, which left the chain at v8.3.0, so a historical message of
+either (a testnet one, or a re-indexed height) still gets a body. ICS-29 fee
+and channel upgrade messages are not carried (no mainnet transaction ever
+had one): their type URLs keep decoding leniently as below, and stay in the
+classification tables under `classify.Retired`. ibc-go v10 renders an unset
+`encoding` on `MsgTransfer`; `Codec.MsgJSON` leaves it out, so a transfer's
+stored body is the one it had before v10.
 
 - `hash` is the SHA-256 of the raw bytes, upper-case hex, as the node and the
   sink compute it.
@@ -1064,7 +1103,13 @@ message handlers only, such as `DenomRewardDistributionEvent`, never reach
 the finalize-block events), and the transformer logs a warning for a
 `bze.*` block event it does not list, which is then neither stored nor
 turned into activity. A type added to the classification later needs a
-reindex of the range. The wording a page shows ("transaction fee", "paid to the seller") is
+reindex of the range. Chain v8.3.0 adds the guardian events (kind `guardian`),
+`DenomAdminChangeEvent`, `PoolFeesUpdatedEvent`, the `bze.dao.*` events and
+`CommunityPoolFeePaidEvent` (kind `community_pool_fee`, the recipient gets a
+block-level activity row): governance runs its passed proposals' messages in
+EndBlock, so their typed events are block-level. `GasSurchargePaidEvent` and
+`TradingRewardStartEvent` are emitted inside transactions only and have no
+entry. The wording a page shows ("transaction fee", "paid to the seller") is
 derived at read time; the tables hold facts only.
 
 ### Token events
@@ -1084,10 +1129,80 @@ transaction (or per block, `tx_index = -1`), `actor` the message's signer:
   one for the quote, details market_id, base, quote), `pool_created` (base,
   quote and the pool's LP denom) and `halted`/`unhalted`
   (`DenomHaltedEvent`/`DenomUnhaltedEvent`, which governance enacts in
-  EndBlock, so block-level rows without an actor).
+  EndBlock, so block-level rows without an actor);
+- chain v8.3.0: `minting_disabled` (`DenomMintingDisabledEvent`),
+  `config_changed` (`DenomConfigChangeEvent`; details `community_pool`,
+  `transfer_fee`, `gas_surcharge`, the new values), `admin_set_by_governance`
+  (governance's `MsgSetDenomAdmin`: a block-level `DenomAdminChangeEvent`,
+  details `{"from", "to"}`; a transaction's own `MsgChangeAdmin` stays
+  `admin_changed`) and `pool_fees_updated` (`PoolFeesUpdatedEvent`, a row
+  for both denoms of the pool, details `pool_id`, `old_fee`, `new_fee`).
 
 Every denom a token event names is marked dirty for the denoms set, and so
 are the tokenfactory change events.
+
+### Actions run by DAOs and authz
+
+A DAO runs messages as its own account through `MsgAdminExecute` (the
+admin; the inner messages in the body's `msgs`) and through a passed
+proposal executed inside `MsgSettleProposal` (whose body has none: they are
+the proposal's stored `dao_proposals.msgs`); an authz grantee through
+`MsgExec`. The inner messages leave their events under the wrapper's
+`msg_index`. The rule (`internal/transform/nested.go`):
+
+- **Events first.** A mint or a burn not made by a top-level
+  `MsgMint`/`MsgBurn` is read from the bank events: a `coinbase` minted by
+  the tokenfactory module gives `minted` (actor and details `recipient` =
+  the account the module's next transfer of that denom pays: the DAO, the
+  granter), a `burn` by the module gives `burned` (actor = the sender of
+  the previous transfer of that denom to the module). One row per coin per
+  event; a top-level `MsgMint`/`MsgBurn` keeps its body rows. Gov votes and
+  deposits take the voter/depositor from the `proposal_vote` /
+  `proposal_deposit` event (the signer only when absent), so a DAO's vote is
+  under the DAO. Every `submit_proposal` naming a proposal marks it dirty.
+  Account activity reads the events as for any message: a DAO and the
+  accounts it pays are participants of the wrapper; for `MsgSettleProposal`
+  and `MsgAdminExecute` their category is `sent` or `received` by the sign
+  of their balance change (the kind stays the wrapper's).
+- **Bodies of `MsgExec` and `MsgAdminExecute`** are unwrapped
+  (recursively, wrappers inside wrappers): their tokenfactory messages give
+  `created`, `admin_changed` (the previous admin from the
+  `DenomAdminChangeEvent` of that denom), `metadata_changed` and
+  `branding_changed` with the inner creator (the DAO, the granter) as
+  actor; their validator messages give the validator events and dirty
+  marks; their gov submissions give the proposals row (the k-th inner
+  submit is the k-th `submit_proposal` event naming a proposal). The typed
+  token events of a `MsgAdminExecute` take the DAO as actor; of a settle,
+  their own attributes' (`creator`, `admin`).
+- **Settles**: the `writer.SettledProposalActions` PostFlush hook (live and
+  batch writers) reads, for the flush's executed settles and the
+  submissions it brought a body for, every proposal whose status is
+  `executed` and whose settle transaction is indexed, and runs the same
+  body extractors over its `msgs` (`transform.NestedActions`, mints and
+  burns left to the events): token_events and validator_events rows at the
+  settle's height and `tx_index`, `seq` from 1000 × (rank + 1), the rank
+  being the proposal's by id among those the same transaction executed.
+  The rows are written in the flush's mode, so a reindex or the second
+  trigger rewrites the same rows. Whichever of the settle and the
+  submission is written second writes them (the backfill walks down: the
+  submission's flush). A proposal whose `msgs` only the state sync fills
+  (a nested submission) gets no rows when its settle was written first.
+
+Consequences of the rule:
+
+- On the settle path there are no message events to read, so a settle's
+  `admin_changed` rows have no `from` (the previous admin), unlike those of
+  `MsgExec` and `MsgAdminExecute`.
+- Inside an authz `MsgExec`, body rows and mints/burns name the granter
+  (the inner creator, the denom admin, as the chain does), while typed
+  events (halt, minting disabled, config change, market/pool created
+  without a creator attribute) keep the transaction's signer (the grantee),
+  as before.
+- A settle's proposal gets its seq range from its rank among the executed
+  proposals of that transaction the database holds when the hook runs. All
+  of them are written by the settle's own flush, so the ranks are final
+  once the settle is indexed. A proposal past its range's 1000 rows per
+  table loses the overflow, and the hook logs a warning with its id.
 
 ### Governance
 
@@ -1162,6 +1277,14 @@ transaction (`internal/transform/activity.go`), never per message:
   refunded by an acknowledgement or a timeout `ibc_refund`. An address named
   only by the ante handler's events (a fee granter) is `fee_only`. A failed
   transaction gives one `fee_only` row (category `other`) to its fee payer.
+  Chain v8.3.0 messages are all `governance` except the tokenfactory ones
+  (`tokens`): x/dao kinds `dao_create`, `dao_proposal`, `dao_vote`,
+  `dao_admin_execute`, `dao_admin`, `dao_update`; the guardian's seven
+  emergency messages `guardian`; `MsgDisableMinting` `token_admin`,
+  `MsgSetDenomConfig` `token_update`. Messages only governance can send (the
+  `MsgUpdateParams` of the DAO and guardian modules, the guardian's
+  unblock/resume/reopen, the rate limit table, `MsgSetDenomAdmin`,
+  `MsgUpdatePools`) are listed in `classify.Unclassified` and stay `other`.
 - **Counterparty**: the entry's `counterparty_attr` over the messages of the
   first message's type, when it names exactly one account or validator
   operator other than the address. When it names nobody else, a non-signer
@@ -1172,7 +1295,13 @@ transaction (`internal/transform/activity.go`), never per message:
 Block-level rows (`tx_index` -1, one per address per block) come from the
 stored block events whose classification lists `address_attrs`: kind and
 category of the first such event, `details` the events naming the address,
-`deltas` from the block's `coin_spent`/`coin_received` events.
+`deltas` from the block's `coin_spent`/`coin_received` events. A block-level
+bank `transfer` sent by an account (not a module account: the routine
+moves all start at one) gives the sender (`sent`) and an account recipient
+(`received`) not named that way a row of kind `chain_transfer`, the other
+side as counterparty: an upgrade handler moving an account's coins (the
+v8.3.0 account migration), or a DAO's funds sent when governance runs its
+messages in the EndBlocker.
 
 The insert returns the keys it wrote, so `activity_count` moves only for new
 rows, and the reindex overwrites rows like any other table.
@@ -1244,6 +1373,75 @@ the queue message id (24 zero-filled digits, unique within a block).
   12,940,553..15,950,999 fills the rows of a database written before.
 - Reconciliation: the chain removes a remainder below the market minimum
   without an event; the hourly `orders` set (see the state sync) closes it.
+- Chain v8.3.0 runs the engine inside the message: nothing is queued, and
+  `OrderSavedEvent`, `OrderExecutedEvent` and `OrderCanceledEvent` are events
+  of the transaction itself (with its `msg_index`; a failed transaction has
+  none), carrying the id of the order the message created in `order_id`
+  (every placement gets one, a taker filled in full included; on an
+  `OrderExecutedEvent` `id` stays the maker's order). The transformer reads
+  them from every successful transaction whenever they appear (no upgrade
+  height, so a testnet and the mainnet need no constant), next to the
+  block-level path, which older heights keep unchanged: a saved event is an
+  `orders` row with `created_tx_hash` set directly and no message id; a fill
+  is an `order_fills` row with `taker_tx_hash` set directly, `seq`
+  1,000,000 + its ordinal among the block's transaction fills (transaction,
+  message, then event order; block-level seqs are positions in the block's
+  finalize events, below that), `tx_index`, `msg_index`, `msg_event_index`
+  (the event's 0-based position among the message's stored events, as in
+  `messages.events`) and `taker_order_id` (informational: not a key); all
+  four are NULL on block-level fills. No `order_messages` row is written, so
+  a v8.3.0 transaction is never `pending`. A cancel is an
+  `explorer.order_closures` row (`order_id` key, `height`, `time`, `tx_hash`,
+  `reason` `cancelled`, `merged_into`), written next to the cancel that
+  closes an already stored order; an order inserted after its cancel (the
+  backfill walks down) reads the closure like it reads a cancel block event.
+  The maker of a filled order is named in the taker's transaction, so it
+  gets a participant `account_activity` row of kind `dex_maker_fill`
+  (category `dex`, counterparty the taker when there is one) whose
+  `details` are that transaction's fills naming it; the only other
+  transaction rows with details are a create's signer row when the create
+  merged (below), whose details are the `OrderAmendedEvent`.
+- Merged orders (chain v8.3.0): one owner has at most one order per market,
+  side and price. A create at a price where its owner already rests an order
+  is matched first; its remainder is merged into the resting order, which is
+  saved under the new order's id (so it goes to the back of the price level)
+  with the summed amount, and the resting order is deleted. The transaction
+  emits an `OrderAmendedEvent` (`id` the new order, `previous_id` the deleted
+  one, `added_amount`, `amount` the total) instead of an `OrderSavedEvent`.
+  The transformer writes an `orders` row for `id` (`amount` the total,
+  `merged_from` = `previous_id`, `added_amount`, `created_*` the
+  transaction's, `filled_amount` starting at 0) and an `order_closures` row
+  for `previous_id` with `reason` `merged` and `merged_into` = `id`; the
+  previous order ends with status `merged` and `closed_*` at the merge (not
+  `filled`, not `cancelled`). The same closure lookup that serves a cancel
+  serves a merge, so the previous order is inserted as `merged` when it is
+  written after the amend (the backfill walks down), and an already stored
+  one is closed when the amend is written. A merge can follow fills of the
+  same message (the transaction then has fills, taker = the new id, and the
+  amend). A cancel of `previous_id` afterwards is refused by the chain. The
+  hourly `orders` state-sync set reads only `open` orders, so it never
+  touches a merged one. Orders placed before v8.3.0 stay as they are: where
+  one owner rests several orders at one price, a new order merges with the
+  earliest of them. Migration 000031 adds `orders.merged_from` and
+  `added_amount`; `orders.status` has no constraint.
+- Refunds inside the transaction (chain v8.3.0): an `OrderMessageRefundedEvent`
+  of the transaction names the taker order (`order_id`), the base `amount`
+  not executed, the coin `refund` (empty when it rounded to zero and only
+  dust was kept) and the `reason`: `no_match`, `unfilled_remainder`,
+  `below_min_amount` and, new, `max_fills_reached` (one order, a
+  `MsgCreateOrder` or one `MsgFillOrders` entry, examines at most
+  `maxFillsPerOrder` resting orders, 500 by default, and the remainder is
+  refunded in the same transaction, a limit order's never resting). No row is
+  written for it: it stays among the message's stored events and the
+  transaction page reads it from there.
+- The v8.3.0 upgrade block (tradebin migration 4 to 5) refunds every create
+  and fill message still queued at the upgrade height, once, emitting
+  block-level `OrderMessageRefundedEvent`s with reason `upgrade` whose
+  `order_id` is the old queue message id. They are stored as `block_events`
+  (kind `dex_refund`) and linked to the transaction when it is read, below.
+  A queued cancel refunds nothing and its order stays on the book, so a cancel transaction
+  stops being `pending` once an `explorer.upgrades` row above its height is at or below the tip. The queue
+  is normally empty or nearly empty at that height.
 
 ### Trades and trade ids
 
@@ -1260,9 +1458,11 @@ transaction (`tx_hash`, `tx_index`, `msg_index`) or its `block_seq`. Indexes:
 Every trade has a `trade_id` that never changes, the id the
 aggregator-compatible routes answer: `height × 1,000,000 + n`, `n` the
 trade's 1-based ordinal among all the trades of its block, first the swaps of
-the transactions by `tx_index`, `msg_index`, then position among the
-message's swap events, then the block-level trades (fills and swaps) by
-`block_events` seq. Chain data does not change once indexed and doubled
+the transactions (their swaps and, since chain v8.3.0, their order book
+fills together) by `tx_index`, `msg_index`, then the event's position among the
+message's stored events (a message can hold both: the fee conversion of an
+order message emits a swap among the fills), then the block-level trades
+(fills and swaps) by `block_events` seq. Chain data does not change once indexed and doubled
 events are already gone, so the ordinal is fixed; ids stay below 2^53 up to
 height 9×10^9, exact as JavaScript numbers. The transformer fails a block
 with 1,000,000 trades or more before any work on it. The live writer, the
@@ -1297,20 +1497,23 @@ below the cursor once (rows already there are kept, the ids do not change);
 a cursor still at 0 starts with no hole.
 
 A transaction's `dex.pending` is true while one of its create or fill
-messages (chain v8.2.0 and later) has no attributed fill or order, or one of
-its cancels names an order still open. It resolves when the cross-block
+messages (chain v8.2.0) has no attributed fill or order, or one of its
+cancels names an order still open (unless an upgrade at or below the indexed tip came after the cancel: the v8.3.0 upgrade drops queued cancels). It resolves when the cross-block
 attribution links the outcome. Before chain v8.3.0 a fill message whose
 orders were gone is refunded without any event, so it stays pending (the UI
-treats a settled fill as final). Since v8.3.0 the engine emits
-`OrderMessageRefundedEvent` for what it sends back, `OrderCancelSkippedEvent`
-for a cancel that found no order and `OrderMessageFailedEvent` for every
-block it fails to process a message (which stays queued). They are kept
-only as `block_events` rows (index `idx_block_events_order_outcome` on the
-message id and height, migration 000022) and linked to the transaction when
-it is read: an event belongs to the transaction's order message with its
-message id at or below the event's height when no later order message took
-the id in between. A refund or a skip settles its message; a failure does
-not.
+treats a settled fill as final). The v8.3.0 upgrade block refunds what was
+still queued with a block-level `OrderMessageRefundedEvent` whose `order_id`
+is the queue message id. It is kept only as a `block_events` row (index
+`idx_block_events_order_refund` on `COALESCE(attrs->>'message_id',
+attrs->>'order_id')` and height, migration 000031, built by the
+post-migration step `order_refund_index`, which replaced
+`idx_block_events_order_outcome` of migration 000022) and linked to the
+transaction when it is read: an event belongs to the transaction's order
+message with its message id at or below the event's height when no later
+order message took the id in between. The refund settles its message (the
+transaction shows it, with reason `upgrade`, and stops being pending). The
+skipped-cancel and failure events of an earlier design of chain v8.3.0 never
+shipped and are not read.
 
 ### Candles
 
@@ -1405,7 +1608,19 @@ packets on port `transfer` only):
 | `MsgAcknowledgement` | `acknowledge_packet` + `fungible_token_packet` with `error` | `refunded_rejected`, `ack_error` |
 | `MsgTimeout`, `MsgTimeoutOnClose` | `timeout_packet` | `refunded_timeout` |
 | `MsgRecvPacket` | `recv_packet` + `fungible_token_packet` with `success = "true"` | `in`, `received` |
-| `MsgRecvPacket` | `recv_packet` + `bze.txfeecollector.BlockedIbcInboundEvent` (chain v8.2.0) | `in`, `rejected`, `ack_error` "blocked inbound denom" (another error ack: its error) |
+| `MsgRecvPacket` | `recv_packet` + `bze.txfeecollector.BlockedIbcInboundEvent` (chain v8.2.0) | `in`, `rejected`, `ack_error` "blocked inbound denom" |
+| `MsgRecvPacket` | `recv_packet` + `transfer_denied` with `reason` `rate_limit_exceeded` (chain v8.3.0, ack code 4) | `in`, `rejected`, `ack_error` "rate limit exceeded" |
+| `MsgRecvPacket` | `recv_packet` + `transfer_denied` with `reason` `blacklisted_denom` (chain v8.3.0, ack code 7) | `in`, `rejected`, `ack_error` "blocked denom" |
+| `MsgRecvPacket` | `recv_packet` and no refusal event, error ack `ABCI code: 1140:` (a channel the guardian closed, chain v8.3.0) | `in`, `rejected`, `ack_error` "channel closed" |
+| `MsgRecvPacket` | `recv_packet` + any other error ack | `in`, `rejected`, `ack_error` the acknowledgement's error text, else the transfer module's `fungible_token_packet` error |
+
+When the IBC application answers with an error acknowledgement, ibc-go prefixes
+the type and every attribute key of each event the application emitted with
+`ibccallbackerror-` (`ibccallbackerror-transfer_denied`, `ibccallbackerror-reason`,
+`ibccallbackerror-bze.txfeecollector.BlockedIbcInboundEvent`, …). The reader accepts
+the prefixed and the plain form of every event type and key. A refusal BZE names
+wins over the error text of the packet. `ack_error` is free text, so the four
+values above are not enumerated in the schema.
 
 `timeout_height` `0-0` and `timeout_timestamp` 0 mean none (NULL). Every
 final status sets `result_*`. The backfill walks down, so an
@@ -1509,6 +1724,124 @@ some failed, 1 on a configuration or database error (or an interrupt).
   triggered and the raw-JSON cache is not touched. The node's sink tables are
   never written.
 
+### DAOs
+
+The chain keeps every DAO (`x/dao`, chain v8.3.0) forever, so a DAO's
+current state is read live (`internal/daostate`, 5 s cache, behind
+`NODE_GRPC_ADDR`); the explorer indexes only what the chain forgets.
+
+- `explorer.dao_events` (partitioned by height, migration 000034) has one row
+  per DAO event of a successful transaction or of the block's finalize
+  events: `EventDaoCreated`, `EventAdminExecuted`, `EventAdminNominated`,
+  `EventAdminChanged`, `EventAdminNominationWithdrawn`, `EventDaoConfigUpdated`,
+  `EventDaoMetadataUpdated`, `EventDaoElectorateUpdated` and
+  `EventDaoMembersUpdated`, with the event's attributes as `attrs`, `tx_index`
+  and `msg_index` -1 at block level (governance running a DAO message) and
+  `seq` the position among the message's DAO events (the block's events at
+  block level). The proposal and ballot events have their own tables (below).
+- `explorer.daos` has one row per DAO. An `EventDaoCreated` writes id,
+  address, type, admin, and from the `MsgCreateDao` the name and the creator;
+  every DAO event raises `updated_height` and marks the DAO dirty for the
+  `daos` set (see State sync), which refreshes name, admin and type and
+  inserts a DAO the index missed (created below the live floor) with NULL
+  creation fields. `self_governed` is admin = address. `pending_admin` is the
+  nominated address, NULL when no nomination is pending (migration 000036).
+- `explorer.dao_members` and `explorer.dao_sources` (migration 000036) hold a
+  DAO's current member addresses (static list) and electorate sources
+  (`sr/{reward_id}`, `dr/{staking_denom}`; stake), the chain having no index
+  to filter DAOs by them. Only the `daos` set writes them (with
+  `pending_admin`): each save of a DAO, on a full resync or `ResyncOne`,
+  replaces its rows in the same transaction, so a removed member, a dropped
+  source or a settled nomination disappears at the DAO's next resync (every
+  DAO event dirty-marks it). They are current state; the history stays in
+  `dao_events`.
+- A `MsgCreateDao` nested in a `MsgAdminExecute` or an authz `MsgExec` gets
+  no creator from the index (the creation row only reads a top-level
+  message); its name comes from the state sync.
+- Reindex rewrites `dao_events` in place like the other history tables; the
+  `daos` creation upsert is idempotent.
+
+The chain deletes a finished proposal and its ballots (`MsgCleanupProposal`),
+so their history comes from the events (migration 000035,
+`internal/transform/dao_proposals.go`, `internal/writer/dao_proposals.go`):
+
+- `explorer.dao_proposals`, one row per proposal. `EventProposalSubmitted`
+  plus the `MsgSubmitProposal` body (title, summary, `msgs`; a submission
+  nested in authz, an admin execution or another DAO's proposal has no body
+  the explorer reads, and the state sync fills it) fill the submission facts
+  only: they never touch the status. `EventProposalSettled` (with the same
+  message's `EventProposalExecuted`) and `EventProposalCancelled` set the
+  status, the final tally, `settled_height`/`settled_tx_hash` (the latest
+  settle), `executed`/`execution_error` (the latest run) and
+  `cancelled_height`; `EventDepositReleased` the deposit columns; a
+  completed `EventProposalCleaned` `cleaned_height`. Every write is an
+  upsert, so a settle indexed before its submission (the backfill walks
+  down) writes the row the submission fills later. A status change applies
+  only over an older one (`status_height`), or over one the state sync set
+  (no height) only forward (voting → any; execution_failed → executed or
+  expired): a reindex never reopens or regresses a proposal. A deposit
+  release or a cleanup indexed alone writes a placeholder with a NULL
+  status (not open: not in `proposals_open`, the status filters or the
+  sync's voting refresh); the settle sets it later, and a submission opens
+  (voting) only a placeholder that was not cleaned up. Within a block the
+  block's own events (tx_index -1) come after its transactions, for the
+  ballot order and the reductions alike. The other
+  settle facts merge in any order: `expedited_early` stays true once a
+  settle says so (only an early first settle does; its retries and expiry
+  say false), and a settle that ran nothing (an expiry) keeps the failed
+  run's `executed`/`execution_error`. These columns hold only the latest
+  settle; every settle is in `dao_proposal_settles`.
+- `explorer.dao_proposal_settles` (migration 000039, not partitioned: few
+  rows), one row per `EventProposalSettled`: the first settle, each retry
+  after a failed run and the expiry, never a cancel. Each row has the
+  settle's height, tx_hash (NULL at block level), time, the status it
+  produced, `executed`/`execution_error` of its own run (NULL when it ran
+  nothing: rejected, expired; an expiry does not inherit the failed run's
+  outcome as `dao_proposals` does) and `expedited_early`. It is filled in
+  the same writer step as the outcomes, from the same parsed events. The key
+  is (proposal_id, height, tx_index, msg_index, seq), tx_index and msg_index
+  -1 at block level, msg_index the outer message of a nested settle (authz
+  `MsgExec`, a proposal's own messages), `seq` the rank of the settle among
+  the proposal's settles in that message. A row never changes once its
+  settle is known, so the upsert is idempotent: a reindex rewrites the same
+  rows and the order blocks arrive in does not matter. **Backfill:** the
+  explorer already stores every event a settle row needs (a transaction's
+  in `messages.events`, the EndBlocker's in `block_events`, both kept
+  forever), so migration 000039 rebuilds the settles indexed before it from
+  them with the transformer's rules (status by name or number, the run from
+  the last `EventProposalExecuted` of the proposal in the same message since
+  its previous settle there, `expedited_early` only when true). Past
+  proposals therefore get every settle, not only the latest. It reads only
+  the heights from the lowest indexed DAO record up (a DAO event, a
+  proposal's known heights, a `MsgCreateDao`/`MsgSubmitProposal`/
+  `MsgSettleProposal` message, a block-level proposal event), so a database
+  without DAO data (before chain v8.3.0) reads nothing. The one settle it
+  cannot see is a nested one (in an authz `MsgExec`) lying below every other
+  DAO record of the index; a reindex of its height writes it.
+- `explorer.dao_votes`, each voter's latest ballot, forward-only by
+  (height, tx_index, msg_index) like `proposal_votes`.
+- `explorer.dao_ballot_reductions` (partitioned by height), one row per
+  `EventBallotReduced` (a stake exit or a member removal), insert-only. The
+  effective weight is derived on read: the ballot's weight less the
+  reductions after it (a revote's weight already reflects the earlier
+  ones); `dao_votes.weight` is never lowered.
+- Every proposal event marks the proposal dirty for the `dao_proposals` set.
+  The checks of `GET /api/v1/dao-proposals/{id}` are `internal/daotally`.
+- `explorer.emergency_nested_actions` (not partitioned: few rows), one row
+  per emergency message run inside another message, for
+  `GET /api/v1/emergency/actions`: the transformer writes those of the
+  authz `MsgExec` and dao `MsgAdminExecute` messages of successful
+  transactions (unwrapped like the nested token and validator rows, a
+  wrapper inside a wrapper too), keyed by the wrapper's
+  (height, tx_index, msg_index) and the inner message's position `seq`;
+  the settle hook writes those of executed DAO proposals at the settle's
+  transaction and message, with the proposal's seq range
+  (`NestedSeqBase` × (rank in the settle + 1) + position), so a reindex
+  rewrites the same keys. `via_kind` is `authz` (with `grantee`) or `dao`
+  (with `dao_id`, and `proposal_id` for a proposal), named by the
+  outermost wrapper. Heights indexed before this table existed have no
+  rows until they are reindexed.
+
 ## State sync
 
 The current-state tables come from the local node's gRPC
@@ -1525,8 +1858,8 @@ indexer) the state sync:
    key already queued is not queued twice, and a queued full resync absorbs
    the keys of its set;
 3. resyncs a set in full when none ran for its interval (validators,
-   proposals, proposals' non-voters, upgrade recovery, prices, chain state: one minute; denoms, holders, IBC
-   channels, orders, chain registry, asset list: one hour;
+   proposals, proposals' non-voters, DAO proposals, upgrade recovery, prices, chain state: one minute; denoms, holders, IBC
+   channels, orders, DAOs, chain registry, asset list: one hour;
    params: one day; daily statistics: every night at
    00:10 UTC), the safety net for what no event announces. A full resync, from
    a block or the timer, restarts the wait.
@@ -1617,8 +1950,12 @@ A native or Factory denom whose bank metadata has no logo (none has one on
 mainnet) takes the logo of its asset in the registry of the explorer's own
 chain (`CHAIN_ID`), when the registry lists it.
 
-An IBC denom is traced with transfer `DenomTrace` (`ibc_path`,
-`ibc_base_denom`). Its `origin_chain_id` is the counterparty chain of the
+An IBC denom is traced with transfer `Denom` (`ibc_path` = the hops as
+`port/channel/port/channel`, `ibc_base_denom` = `base`). A node whose network
+has not upgraded to chain v8.3.0 answers `Denom` Unimplemented; the set then
+asks the old `DenomTrace` through hand-coded messages
+(`internal/legacytransfer`, never registered, since ibc-go v10 has none), so
+one build serves both generations of a network without a redeploy. Its `origin_chain_id` is the counterparty chain of the
 path's first channel in `explorer.ibc_channels` (null until the IBC channels
 sync fills it). Its symbol, name, exponent and logo then come from the
 registry asset `(origin chain, base denom)` and win over the bank metadata,
@@ -1790,6 +2127,31 @@ a new IBC voucher appears within its first block without every `ubze` move
 costing a resync. Before its first full resync the set knows nothing yet and
 keeps the seen keys for the fold after it.
 
+**DAOs.** The `daos` set (hourly, and per DAO when the transformer marks
+it dirty) pages bze.dao `Daos` (100 per page) at start and hourly, and reads
+`Dao` for one marked id (a NotFound keeps the row the events wrote). It
+upserts `explorer.daos` (name, admin, type, `self_governed`) and labels every
+DAO treasury account `DAO #<id> · <name>` (`labels` kind `dao`, source
+`sync`), so transfers, activity and accounts show it like any label; a name
+search finds the DAO (`type` `dao` in `/search`, id = the DAO number). A node
+before v8.3.0 answers Unimplemented: the set treats that as not supported
+(no error, no rows, retried at the next interval), `daostate` reports every
+live read unsupported and `GET /api/v1/daos` says `supported: false` (it turns
+true once a `Params` or `Daos` call has answered; BFE-364 removes the flag
+after mainnet runs v8.3.0).
+
+**DAO proposals.** The `dao_proposals` set's first run pages bze.dao `Daos`
+and, per DAO, `Proposals` with statuses VOTING and EXECUTION_FAILED, then
+reads `Proposal` for each (its `expedite_settleable` and `retry_deadline`);
+every minute after, it reads `Proposal` for the stored voting ones (not cleaned up; a placeholder without a status is not voting), and for
+one id the transformer marked. It writes the running tally (only while the
+row and the chain both say voting), `expedite_settleable`, `retry_deadline`,
+the pinned config, and fills the submission facts the events lacked; the
+status moves only forward from the stored one, and a sync-made status change
+clears `status_height`. A proposal the chain no longer has (cleaned up,
+NotFound) keeps its indexed values; Unimplemented (a node before v8.3.0) is
+not supported: no error, no rows, the first run retried next time.
+
 **Proposals.** The set's first run lists every proposal (gov `Proposals`,
 100 per page), so one submitted before the live floor exists too; every
 minute after, it refreshes the proposals in their voting period (the node's
@@ -1867,8 +2229,13 @@ upgrade halted the chain (display only, nothing scores it):
   'halt_vote'`, at once (a restart keeps them), and marks the upgrade
   `watched`. A vote's index is its position in the set (power descending,
   then address); its printed address prefix must match, else it is skipped.
-  While the node does not answer (Cosmovisor swapping binaries) it polls on
-  and records nothing; it disarms once the node is past `U`.
+  Until the validators restart, the node has block `U` and consensus stays at
+  `U`: the halt is served by `/upgrades/live` with nobody back (not while the
+  node is still at `U-1`, which looks like any outage), and nothing is recorded (the upgrade is
+  not `watched`) before a poll finds consensus at `U+1`.
+  While the node does not answer (Cosmovisor swapping binaries) it polls on,
+  records nothing and keeps serving what it last saw; it disarms once the
+  node is past `U`.
 - The `upgrade_recovery` set (every minute) adds the passed upgrades
   (the plan of a `MsgSoftwareUpgrade`, or of a legacy content), and reads,
   once blocks `U+1` and `U+2` are indexed (a historical upgrade waits for the
@@ -1883,6 +2250,19 @@ upgrade halted the chain (display only, nothing scores it):
   missing keeps no `back_time`. `seconds_back` is `back_time` minus
   `halt_time`, never negative. A halt vote is never replaced;
   `sync-state --job upgrade_recovery --id U` reads the commits again.
+- Emergency halts (chain v8.3.0, x/guardian `MsgHaltChain`): the guardian,
+  or governance in its EndBlocker, schedules an x/upgrade plan
+  `emergency-halt-H` at the next block `H`, replacing any plan already
+  scheduled. The transformer turns each `ChainHaltScheduledEvent` (in a
+  transaction or at block level) into an upgrade row of `kind = 'emergency'`
+  (no proposal; `reason`, `scheduled_by`, `scheduled_tx_hash`); the halt is
+  the same, so the watch and the set treat it like any upgrade. A pending
+  governance upgrade above `H` whose proposal executed before block `H-1`
+  was replaced on chain: `superseded_by_height = H` (set by the writer and
+  by the set's discovery, from the stored rows, so the order does not
+  matter; a proposal whose execution height is not known yet is not
+  marked), and it is never pending. A newer proposal planning that height
+  again takes the row over and clears the mark.
 
 **Parameters.** The params set snapshots the parameters of every module the
 parameters page shows (`internal/params`: txfeecollector, staking, mint,
@@ -1901,6 +2281,19 @@ previous snapshot and this one (an upgrade's handler runs at its plan
 height, after the proposal passed), else to none. A module the node fails
 to answer is skipped and the others are written. The rows only explain
 changes: `/api/v1/params` shows the live values.
+
+Parameters follow the explorer's own Go types: each module's answer is decoded
+into the chain types the build uses and rendered again, so a build on the
+v8.3.0 types shows even a v8.2.x node in the v8.3.0 shape (tradebin's fields
+7, 8 and 11 as `priceLevelOwnersWindow`, `priceLevelExtraGas` and
+`maxFillsPerOrder`, field 12 gone, and the fields v8.3.0 added with zero
+values until the network upgrades). So the set does not record that as a
+parameter change, the post-migration step `params_v830` rewrites the latest
+stored tradebin and burner snapshot to exactly that shape
+(`params.UpgradeStoredToV830`, no row added); the values arriving at the
+network's upgrade are then a genuine change, attributed to the upgrade by the
+rule above. The step and `params.UpgradeStoredToV830` are transition code,
+removed once both networks run v8.3.0.
 
 **Chain state.** Every minute `explorer.chain_state` gets one row per key,
 overwritten in place with the height the node answered at (every gRPC read
@@ -2238,7 +2631,9 @@ the first two by default), so adding an account does not re-record the
 validators. `make grpc-fixtures SETS=denoms DENOMS="ubze factory/… ibc/…"`
 records the denoms set: bank `TotalSupply` and `DenomsMetadata`, tradebin
 `AllMarkets`, every factory denom's `DenomAuthority`, every IBC denom's
-transfer `DenomTrace` (19 recorded 2026-10-09, three of them multi-hop),
+transfer `Denom` (19 recorded 2026-10-09 as `DenomTrace` and converted by hand
+to the `Denom` shape, three of them multi-hop; two `DenomTrace` files stay for
+the old-node fallback),
 and for each denom in
 `DENOMS` its `DenomMetadataByQueryString` (a 404 for `ubze`) and `SupplyOf`.
 tokenfactory `AllDenomBranding` and tradebin `HaltedDenoms` are recorded only

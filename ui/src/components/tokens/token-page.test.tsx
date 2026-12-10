@@ -59,6 +59,24 @@ describe("TokenPage", () => {
     expect(screen.queryByTestId("hops-callout")).not.toBeInTheDocument();
   });
 
+  it("warns on a token an emergency measure blocks from crossing chains", async () => {
+    const emergency = {
+      supported: true, height: 1, active: true, guardian: null, automation_paused: false, closed_channels: [],
+      blocked_denoms: [{ denom: usdc.denom, symbol: "USDC", exponent: 6, logo_url: null }],
+      disabled_messages: [], halted_denoms: [], plan: null,
+    };
+    renderWithProviders(<TokenPage denom={usdc.denom} />, { api: api(usdc, { emergency: () => Promise.resolve(emergency) }) });
+    const callout = await screen.findByTestId("ibc-blocked-callout");
+    expect(callout).toHaveTextContent("blocked from crossing chains");
+    expect(within(callout).getByRole("link", { name: "Emergency status →" })).toHaveAttribute("href", "/emergency");
+  });
+
+  it("shows no emergency warning when no measure touches the token", async () => {
+    renderWithProviders(<TokenPage denom={usdc.denom} />, { api: api(usdc, { emergency: () => Promise.reject(new Error("502")) }) });
+    await screen.findByTestId("ibc-route");
+    expect(screen.queryByTestId("ibc-blocked-callout")).not.toBeInTheDocument();
+  });
+
   it("tells a two-hop token apart from the direct one and draws the chain it came through", async () => {
     const directAtone = { ...atone, denom: "ibc/DIRECTATONE", ibc_hops: 1, via_chain: null };
     const tokens = () => Promise.resolve({ items: [atone, directAtone], next_cursor: null } as Page<TokenSummary>);
@@ -159,6 +177,62 @@ describe("TokenPage", () => {
     );
     // The raw denom waits in More details.
     expect(screen.queryByTestId("token-denom")).not.toBeInTheDocument();
+  });
+
+  describe("the DAO header", () => {
+    const run = (token: Token) => renderWithProviders(<TokenPage denom={token.denom} />, { api: api(token) });
+    const daoLabel = { name: "DAO #7 · Honey Council", kind: "dao" };
+
+    it("says a DAO runs the token and links to it", async () => {
+      run({ ...honey, admin_label: daoLabel });
+      const header = await screen.findByTestId("token-dao");
+      expect(header).toHaveTextContent("Run byDAO #7 · Honey Council");
+      expect(within(header).getByRole("link")).toHaveAttribute("href", "/daos/7");
+    });
+
+    it("links a DAO without a name", async () => {
+      run({ ...honey, admin_label: { name: "DAO #7", kind: "dao" } });
+      const header = await screen.findByTestId("token-dao");
+      expect(header).toHaveTextContent("Run byDAO #7");
+      expect(within(header).getByRole("link")).toHaveAttribute("href", "/daos/7");
+    });
+
+    it("shows nothing for a person admin, an account without a label or a renounced token", async () => {
+      for (const token of [
+        { ...honey, admin_label: { name: "Alice", kind: "person" } },
+        { ...honey, admin_label: null },
+        { ...honey, admin: null, admin_label: null },
+      ]) {
+        const { unmount } = run(token);
+        await screen.findByRole("heading", { level: 1, name: "HONEY" });
+        expect(screen.queryByTestId("token-dao")).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("shows nothing for a renounced factory token that still carries a DAO label", async () => {
+      run({ ...honey, admin: null, admin_label: daoLabel });
+      await screen.findByRole("heading", { level: 1, name: "HONEY" });
+      expect(screen.queryByTestId("token-dao")).not.toBeInTheDocument();
+    });
+
+    it("shows nothing for a non-factory token with an admin and a DAO label", async () => {
+      run({ ...usdc, admin: "bze13gzq40che93tgfm9kzmkpjamah5nj0j73pyhqk", admin_label: daoLabel });
+      await screen.findByTestId("ibc-route");
+      expect(screen.queryByTestId("token-dao")).not.toBeInTheDocument();
+    });
+
+    it("shows nothing for a dao label without a parsable id", async () => {
+      run({ ...honey, admin_label: { name: "Honey Council", kind: "dao" } });
+      await screen.findByRole("heading", { level: 1, name: "HONEY" });
+      expect(screen.queryByTestId("token-dao")).not.toBeInTheDocument();
+    });
+
+    it("shows nothing for an IBC token", async () => {
+      run({ ...usdc, admin: null, admin_label: daoLabel });
+      await screen.findByTestId("ibc-route");
+      expect(screen.queryByTestId("token-dao")).not.toBeInTheDocument();
+    });
   });
 
   it("lists the top holders and loads them all on request", async () => {
