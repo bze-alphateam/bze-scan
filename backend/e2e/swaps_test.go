@@ -283,15 +283,32 @@ func TestCompatSwapsFromTheStoredSwaps(t *testing.T) {
 		return r
 	}
 
+	// The two-hop swap's rows carry its transaction's hash, both the same.
+	hops := queryStrings(t, e.db, `SELECT coalesce(tx_hash, '-') FROM explorer.swaps WHERE height = $1 AND creator = $2
+		ORDER BY trade_id`, swapH, swapTrader)
+	require.Len(t, hops, 2)
+	hopTx := hops[0]
+	require.NotEqual(t, "-", hopTx)
+	require.Equal(t, hopTx, hops[1])
 	assert.Equal(t, `[{"order_id":26000100000002,"price":"133.333333333333333333","base_volume":"0.000009","quote_volume":"0.0012",`+
 		`"executed_at":"1800000000123","order_type":"buy","maker":"","taker":"`+swapTrader+`","pool_id":"`+swapHoney+`_ubze",`+
-		`"base":"`+swapHoney+`","quote":"ubze"},`+
+		`"base":"`+swapHoney+`","quote":"ubze","tx_hash":"`+hopTx+`"},`+
 		`{"order_id":26000100000001,"price":"24","base_volume":"0.00005","quote_volume":"0.0012","executed_at":"1800000000123",`+
-		`"order_type":"sell","maker":"","taker":"`+swapTrader+`","pool_id":"`+swapAtom+`_ubze","base":"`+swapAtom+`","quote":"ubze"},`+
+		`"order_type":"sell","maker":"","taker":"`+swapTrader+`","pool_id":"`+swapAtom+`_ubze","base":"`+swapAtom+`","quote":"ubze",`+
+		`"tx_hash":"`+hopTx+`"},`+
 		`{"order_id":22551811000001,"price":"68.221447370623774038","base_volume":"16.665987","quote_volume":"1136.977755",`+
 		`"executed_at":"1777391551683","order_type":"sell","maker":"","taker":"`+swapTrader+`","pool_id":"`+swapAtom+`_ubze",`+
-		`"base":"`+swapAtom+`","quote":"ubze"}]`+"\n", string(get(swapTrader).body))
+		`"base":"`+swapAtom+`","quote":"ubze","tx_hash":"`+recordedTx0+`"}]`+"\n", string(get(swapTrader).body))
 	assert.Equal(t, "[]\n", string(get("bze1nobody").body))
+
+	// The burner's block-level swap has no transaction: no tx_hash at all.
+	burner := get(swapBurner).body
+	var block []map[string]any
+	require.NoError(t, json.Unmarshal(burner, &block))
+	require.Len(t, block, 1)
+	assert.Equal(t, float64(swapH*1_000_000+4), block[0]["order_id"])
+	assert.NotContains(t, block[0], "tx_hash")
+	assert.NotContains(t, string(burner), "tx_hash", "left out, not null or empty")
 
 	// 150 more swaps of the burner: the last 100, newest first.
 	_, err = e.db.Exec(`INSERT INTO explorer.swaps (height, trade_id, time, pool_id, base, quote, side, base_amount,

@@ -36,7 +36,7 @@ func (s *PGStore) SwapsByCreator(ctx context.Context, creator string, before int
 		args = append(args, before/transform.TradeIDsPerBlock, before)
 	}
 	rows, err := s.db.Query(ctx, `SELECT trade_id, floor(extract(epoch FROM time) * 1000)::bigint, pool_id, base, quote,
-			side, base_amount::text, quote_amount::text, creator
+			side, base_amount::text, quote_amount::text, creator, coalesce(tx_hash, '')
 		  FROM explorer.swaps WHERE creator = $1`+bound+`
 		 ORDER BY height DESC, trade_id DESC LIMIT $2`, args...)
 	if err != nil {
@@ -45,7 +45,7 @@ func (s *PGStore) SwapsByCreator(ctx context.Context, creator string, before int
 	var sw Swap
 	out := []Swap{}
 	_, err = pgx.ForEachRow(rows, []any{&sw.TradeID, &sw.TimeMs, &sw.PoolID, &sw.Base, &sw.Quote, &sw.Side,
-		&sw.BaseAmount, &sw.QuoteAmount, &sw.Creator}, func() error {
+		&sw.BaseAmount, &sw.QuoteAmount, &sw.Creator, &sw.TxHash}, func() error {
 		out = append(out, sw)
 		return nil
 	})
