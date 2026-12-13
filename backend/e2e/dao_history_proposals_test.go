@@ -159,7 +159,7 @@ func TestDaoHistoryIncludeProposalsMergesTheSettles(t *testing.T) {
 	assert.Equal(t, int64(501), pid(6))
 	assert.Equal(t, int64(501), pid(7))
 	assert.Equal(t, int64(501), pid(8))
-	// Three settles in one message (one of another DAO's proposal): none.
+	// Two settles of the DAO in one message (another DAO's third not counted): none.
 	assert.Nil(t, pid(2))
 	assert.Nil(t, pid(3))
 	assert.Nil(t, pid(4))
@@ -233,4 +233,78 @@ func TestDaoHistoryIncludeProposalsTakesAPlainCursor(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, fetch(t, base+"/daos/50/history?include=all").status)
 	assert.Equal(t, http.StatusNotFound, fetch(t, base+"/daos/99/history?include=proposals").status)
+}
+
+const hScope = hHist + 10
+
+// seedCrossDaoSettles writes settles and changes of DAOs 60 and 61 that share
+// keys:
+//   - hScope block level: DAO 60's 601 and DAO 61's 611 settle, with one
+//     block-level change of each DAO;
+//   - hScope+1 block level: DAO 60's 602 and 603 settle, with one change of
+//     DAO 60;
+//   - hScope+2 tx 0: DAO 61's 612 settles, and DAO 60 changes in the same
+//     message.
+func seedCrossDaoSettles(t *testing.T, e *syncEnv) {
+	t.Helper()
+	_, err := e.db.Exec(`INSERT INTO explorer.daos (id, address, type, name, admin) VALUES
+		(60, 'bze1scope60', 'static_list', 'Sixty', $1), (61, 'bze1scope61', 'static_list', 'Sixty-one', $1)`, daoAdmin)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposals (id, dao_id, title, status) VALUES
+		(601, 60, 'A', 'executed'), (602, 60, 'B', 'executed'), (603, 60, 'C', 'executed'),
+		(611, 61, 'D', 'executed'), (612, 61, 'E', 'executed')`)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposal_settles (proposal_id, height, tx_index, msg_index, seq, tx_hash,
+			time, status, executed, execution_error, expedited_early) VALUES
+		(601, $1, -1, -1, 0, NULL, '2026-12-02 10:00:00+00', 'executed', true, NULL, false),
+		(611, $1, -1, -1, 0, NULL, '2026-12-02 10:00:00+00', 'executed', true, NULL, false),
+		(602, $1 + 1, -1, -1, 0, NULL, '2026-12-02 10:01:00+00', 'executed', true, NULL, false),
+		(603, $1 + 1, -1, -1, 0, NULL, '2026-12-02 10:01:00+00', 'executed', true, NULL, false),
+		(612, $1 + 2, 0, 0, 0, 'X2', '2026-12-02 10:02:00+00', 'executed', true, NULL, false)`, hScope)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_events (height, tx_index, msg_index, seq, dao_id, type, attrs, tx_hash, time) VALUES
+		($1, -1, -1, 3, 60, 'EventDaoConfigUpdated', '{"id":"60"}', NULL, '2026-12-02 10:00:00+00'),
+		($1, -1, -1, 6, 61, 'EventDaoConfigUpdated', '{"id":"61"}', NULL, '2026-12-02 10:00:00+00'),
+		($1 + 1, -1, -1, 2, 60, 'EventDaoMetadataUpdated', '{"id":"60"}', NULL, '2026-12-02 10:01:00+00'),
+		($1 + 2, 0, 0, 4, 60, 'EventDaoMembersUpdated', '{"id":"60"}', 'X2', '2026-12-02 10:02:00+00')`, hScope)
+	require.NoError(t, err)
+}
+
+// proposalIDs maps each row's label to its top-level proposal_id (0 for null).
+func proposalIDs(t *testing.T, base string, dao int) map[string]int64 {
+	t.Helper()
+	l := getOK[dto.List[dto.DaoHistoryItem]](t, fmt.Sprintf("%s/daos/%d/history?include=proposals&limit=100", base, dao))
+	out := map[string]int64{}
+	for _, it := range l.Items {
+		key := fmt.Sprintf("%d %s", it.Height-hScope, historyLabel(t, it))
+		require.NotContains(t, out, key)
+		out[key] = 0
+		if it.ProposalID != nil {
+			out[key] = *it.ProposalID
+		}
+	}
+	return out
+}
+
+// proposal_id counts only the settles of the DAO's own proposals: another
+// DAO's settle at the same key, block level or in one message, never names
+// a proposal on this DAO's rows, and two own settles at a key name none.
+func TestDaoHistoryProposalIDCountsOnlyTheDaosOwnSettles(t *testing.T) {
+	e := newSyncEnv(t)
+	seedCrossDaoSettles(t, e)
+	base := e.serveAPI(t)
+
+	assert.Equal(t, map[string]int64{
+		"2 EventDaoMembersUpdated":  0, // DAO 61's lone settle in the message is not DAO 60's
+		"1 settle 603 executed":     0, // two own settles in the block
+		"1 settle 602 executed":     0,
+		"1 EventDaoMetadataUpdated": 0,
+		"0 settle 601 executed":     601, // DAO 61's 611 in the same block is not counted
+		"0 EventDaoConfigUpdated":   601,
+	}, proposalIDs(t, base, 60))
+	assert.Equal(t, map[string]int64{
+		"2 settle 612 executed":   612,
+		"0 settle 611 executed":   611,
+		"0 EventDaoConfigUpdated": 611,
+	}, proposalIDs(t, base, 61))
 }

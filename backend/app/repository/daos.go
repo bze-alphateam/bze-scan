@@ -258,7 +258,7 @@ type DaoHistoryRow struct {
 	// Message is the stored body of the message at the row's key, nil at
 	// block level or when none is stored.
 	Message json.RawMessage
-	// ProposalID is set when exactly one settle row, of any DAO's proposal,
+	// ProposalID is set when exactly one settle row of this DAO's proposals
 	// sits at the row's (height, tx_index, msg_index).
 	ProposalID *int64
 }
@@ -320,14 +320,22 @@ func (r *Explorer) DaoHistoryPage(ctx context.Context, id int64, offset int64, l
 func (r *Explorer) daoHistoryRows(ctx context.Context, id int64, before *DaoHistoryKey, offset int64,
 	limit int) ([]DaoHistoryRow, error) {
 	// The page is cut first; the message bodies (one primary-key read each,
-	// a block-level row has none) and the settle matches (one grouped read
-	// of the small settles table) are read for its rows only.
+	// a block-level row has none) and the settle matches are read for its
+	// rows only. A match counts the settles of this DAO's proposals only
+	// (the (dao_id, id) index, then the settles' primary key, within the
+	// page's heights): another DAO's settle at the same key never names a
+	// proposal on this DAO's rows. A block-level change governance made
+	// directly cannot be told apart from one a block-level settle ran with
+	// what is stored, so a lone settle of the DAO in that block names it.
 	rows, err := r.db.Query(ctx, `WITH page AS (
 			SELECT * FROM (`+daoHistoryBranches+`) u`+daoHistoryOrder+` LIMIT $9 OFFSET $10
 		), matches AS (
 			SELECT x.height, x.tx_index, x.msg_index, min(x.proposal_id) AS proposal_id
-			FROM explorer.dao_proposal_settles x
-			WHERE (x.height, x.tx_index, x.msg_index) IN (SELECT height, tx_index, msg_index FROM page)
+			FROM explorer.dao_proposals p
+			JOIN explorer.dao_proposal_settles x ON x.proposal_id = p.id
+			WHERE p.dao_id = $1
+			  AND x.height BETWEEN (SELECT min(height) FROM page) AND (SELECT max(height) FROM page)
+			  AND (x.height, x.tx_index, x.msg_index) IN (SELECT height, tx_index, msg_index FROM page)
 			GROUP BY x.height, x.tx_index, x.msg_index
 			HAVING count(*) = 1
 		)

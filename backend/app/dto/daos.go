@@ -275,8 +275,8 @@ func DecodeDaoEventCursor(cursor string) (*repository.DaoEventKey, error) {
 // executed, execution_failed or expired, as a proposal's settles), executed,
 // execution_error}. Message is the stored body of the message at the row's
 // (height, tx_index, msg_index) (null at block level or when none is
-// stored); ProposalID is the proposal of the one settle row at that key, null
-// when there is none or more than one. Both fields are only in the answer
+// stored); ProposalID is the proposal of the one settle row of this DAO's
+// proposals at that key, null when there is none or more than one. Both fields are only in the answer
 // with include=proposals.
 type DaoHistoryItem struct {
 	DaoEvent
