@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 
@@ -22,8 +21,6 @@ import (
 
 const (
 	msgCreateOrder = "/bze.tradebin.MsgCreateOrder"
-	msgAuthzExec   = "/cosmos.authz.v1beta1.MsgExec"
-	msgDelegate    = "/cosmos.staking.v1beta1.MsgDelegate"
 	msgAck         = "/ibc.core.channel.v1.MsgAcknowledgement"
 	msgUpdClient   = "/ibc.core.client.v1.MsgUpdateClient"
 )
@@ -56,13 +53,29 @@ func typedTxs(t *testing.T, base, typ, extra string, limit int) ([]string, []dto
 	}
 }
 
+// orderedTxKeys runs query (height, tx_index rows, ordered by the query
+// itself) and returns them as height/tx_index in that order.
+func orderedTxKeys(t *testing.T, ix *indexer, query string, args ...any) []string {
+	t.Helper()
+	rows, err := ix.db.Query(query, args...)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var h, i int64
+		require.NoError(t, rows.Scan(&h, &i))
+		out = append(out, fmt.Sprintf("%d/%d", h, i))
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
 func testTxListFiltersByMessageType(t *testing.T, base string, ix *indexer) {
 	// MsgCreateOrder: three transactions at h316 and at hOrders (most with
 	// several order messages), a failed one at hFailed. Two per page walks
 	// the ties within one height across the cursor.
-	want := queryStrings(t, ix.db, `SELECT DISTINCT height || '/' || tx_index FROM explorer.messages
-		WHERE type_url = $1`, msgCreateOrder)
-	slices.Reverse(want)
+	want := orderedTxKeys(t, ix, `SELECT DISTINCT height, tx_index FROM explorer.messages
+		WHERE type_url = $1 ORDER BY height DESC, tx_index DESC`, msgCreateOrder)
 	require.Len(t, want, 7)
 	require.Equal(t, "true", ix.one(t, `SELECT (max(c) > 1)::text FROM (SELECT count(*) c FROM explorer.messages
 		WHERE type_url = $1 GROUP BY height, tx_index) x`, msgCreateOrder),
@@ -81,10 +94,9 @@ func testTxListFiltersByMessageType(t *testing.T, base string, ix *indexer) {
 	failed, items, _ := typedTxs(t, base, msgCreateOrder, "&status=failed", 1)
 	assert.Equal(t, []string{fmt.Sprintf("%d/2", hFailed)}, failed)
 	assert.False(t, items[0].Success)
-	wantSucceeded := queryStrings(t, ix.db, `SELECT DISTINCT m.height || '/' || m.tx_index FROM explorer.messages m
+	wantSucceeded := orderedTxKeys(t, ix, `SELECT DISTINCT m.height, m.tx_index FROM explorer.messages m
 		JOIN explorer.transactions t ON t.height = m.height AND t.tx_index = m.tx_index
-		WHERE m.type_url = $1 AND t.success`, msgCreateOrder)
-	slices.Reverse(wantSucceeded)
+		WHERE m.type_url = $1 AND t.success ORDER BY m.height DESC, m.tx_index DESC`, msgCreateOrder)
 	assert.NotContains(t, wantSucceeded, failed[0])
 	succeeded, _, _ := typedTxs(t, base, msgCreateOrder, "&status=success", 3)
 	assert.Equal(t, wantSucceeded, succeeded)
@@ -102,11 +114,11 @@ func testTxListFiltersByMessageType(t *testing.T, base string, ix *indexer) {
 	// runs are in the wrapper's body, so the inner type does not find the
 	// transaction and the wrapper's type does.
 	assert.Equal(t, "1", ix.one(t, `SELECT count(*)::text FROM explorer.messages WHERE height = $1`, hExec))
-	assert.Equal(t, msgAuthzExec, ix.one(t, `SELECT type_url FROM explorer.messages WHERE height = $1`, hExec))
+	assert.Equal(t, msgExec, ix.one(t, `SELECT type_url FROM explorer.messages WHERE height = $1`, hExec))
 	assert.Equal(t, msgDelegate, ix.one(t, `SELECT body->'msgs'->0->>'@type' FROM explorer.messages WHERE height = $1`, hExec))
 	inner, _, _ := typedTxs(t, base, msgDelegate, "", 25)
 	assert.Empty(t, inner)
-	wrapper, _, _ := typedTxs(t, base, msgAuthzExec, "", 25)
+	wrapper, _, _ := typedTxs(t, base, msgExec, "", 25)
 	assert.Equal(t, []string{fmt.Sprintf("%d/0", hExec)}, wrapper)
 
 	// A well-formed type nothing has: an empty list, no cursor.
@@ -142,7 +154,7 @@ func testTxTypeFilterUsesTheTypeIndex(t *testing.T, _ string, ix *indexer) {
 		WHERE i.inhparent = 'explorer.idx_messages_type'::regclass`)
 	require.NotEmpty(t, typeIndexes, "an index on every messages partition")
 
-	_, err = repo.Txs(ctx, nil, nil, msgAuthzExec, 26)
+	_, err = repo.Txs(ctx, nil, nil, msgExec, 26)
 	require.NoError(t, err)
 	conn, err := pool.Acquire(ctx)
 	require.NoError(t, err)
