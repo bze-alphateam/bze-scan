@@ -564,7 +564,7 @@ result is `[]`, never `null`.
 | `GET /aggregator/api/supply/total?denom=` | plain text: the denom's bank supply in display units, 2 decimals (`denom` defaults to `ubze`) |
 | `GET /aggregator/api/supply/circulating?denom=` | plain text: for `ubze` the total minus the community pool, for any other denom its total |
 | `GET /aggregator/api/dex/intervals?market_id=\|ticker_id=&minutes=&limit=&format=` | `[{"market_id","minutes","start_at","end_at","lowest_price","open_price","average_price","highest_price","close_price","base_volume","quote_volume"}]`, display units as strings, RFC3339 UTC times, ascending; `format=tv`: `[{"time":<unix s>,"low","open","high","close","value":<base volume>}]` as numbers (needs `NODE_GRPC_ADDR`) |
-| `GET /aggregator/api/dex/swaps?address=` | `[{"order_id":<trade id>,"price","base_volume","quote_volume","executed_at":"<unix ms>","order_type":"buy\|sell","maker":"","taker":"<address>","pool_id","base","quote"}]`, the address's last 100 pool swaps, newest first |
+| `GET /aggregator/api/dex/swaps?address=` | `[{"order_id":<trade id>,"price","base_volume","quote_volume","executed_at":"<unix ms>","order_type":"buy\|sell","maker":"","taker":"<address>","pool_id","base","quote","tx_hash"}]`, the address's last 100 pool swaps, newest first; `tx_hash` is left out for a block-level swap |
 | `GET /aggregator/api/dex/tickers?format=` | `[{"base","quote","market_id","last_price","base_volume","quote_volume","bid","ask","high","low","open_price","change"}]` as numbers, by market id; `format=coingecko`: `[{"ticker_id","base_currency","target_currency","pool_id","last_price","base_volume","target_volume","bid","ask","high","low","liquidity_in_usd"}]` (needs `NODE_GRPC_ADDR`) |
 | `GET /aggregator/api/dex/history?market_id=\|ticker_id=\|address=&limit=&start_time=&end_time=&type=&format=` | `[{"order_id":<trade id>,"price","base_volume","quote_volume","executed_at":"<unix ms>","order_type":"buy\|sell","maker","taker"}]`, the last `limit` order book fills and pool swaps, newest first; `format=coingecko`: `{"buy":[{"trade_id","price","base_volume","target_volume","trade_timestamp","type"}],"sell":[…]}` |
 
@@ -665,7 +665,10 @@ it and answers everyone's last 100 swaps), ids never change on a resync, a
 swap is never listed twice, prices are right when the quote has three or
 more decimals more than the base (BZE-133), and `base`/`quote` come from the
 swap's denoms (the aggregator splits the pool id on `_` and drops a swap
-whose denoms contain one).
+whose denoms contain one), and each swap carries `tx_hash`, its
+transaction's hash as stored (uppercase hex), left out for a block-level
+swap: a multi-hop swap is one row per pool, all with the same hash, so a
+client can join them.
 
 **Intervals.** `internal/candles` reads `explorer.candles` (see "Candles")
 and answers as the aggregator: `minutes` one of 5, 15, 60, 240, 1440;

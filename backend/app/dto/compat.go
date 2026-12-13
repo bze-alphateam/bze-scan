@@ -81,7 +81,9 @@ func NewCompatCoinGeckoLevels(levels []orderbook.Level) [][]string {
 // /aggregator/api/dex/history: display units as strings, the id a JSON
 // number, executed_at the trade's time in unix milliseconds as a string. A
 // swap names no maker (""); /dex/swaps names its pool id and denoms too,
-// which are left out when empty.
+// which are left out when empty, and the swap's transaction hash, left out
+// for a block-level swap (one swap over several pools is several rows with
+// the same hash). /dex/history sets none of these.
 type CompatHistoryTrade struct {
 	OrderID     int64  `json:"order_id"`
 	Price       string `json:"price"`
@@ -94,6 +96,7 @@ type CompatHistoryTrade struct {
 	PoolID      string `json:"pool_id,omitempty"`
 	Base        string `json:"base,omitempty"`
 	Quote       string `json:"quote,omitempty"`
+	TxHash      string `json:"tx_hash,omitempty"`
 }
 
 // CompatInterval is one candle of GET /aggregator/api/dex/intervals' default
