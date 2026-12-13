@@ -268,3 +268,52 @@ func DecodeDaoEventCursor(cursor string) (*repository.DaoEventKey, error) {
 	}
 	return &repository.DaoEventKey{Height: keys[0], TxIndex: keys[1] - 1, MsgIndex: keys[2] - 1, Seq: keys[3]}, nil
 }
+
+// DaoHistoryItem is an item of GET /api/v1/daos/{id}/history?include=proposals:
+// a DaoEvent, or a settle of one of the DAO's proposals with type
+// ProposalSettled and attrs {proposal_id (number), status (rejected,
+// executed, execution_failed or expired, as a proposal's settles), executed,
+// execution_error}. Message is the stored body of the message at the row's
+// (height, tx_index, msg_index) (null at block level or when none is
+// stored); ProposalID is the proposal of the one settle row of this DAO's
+// proposals at that key, null when there is none or more than one. Both fields are only in the answer
+// with include=proposals.
+type DaoHistoryItem struct {
+	DaoEvent
+	Message    json.RawMessage `json:"message"`
+	ProposalID *int64          `json:"proposal_id"`
+}
+
+// NewDaoHistoryItem builds a history item with the proposals included.
+func NewDaoHistoryItem(r repository.DaoHistoryRow) DaoHistoryItem {
+	return DaoHistoryItem{DaoEvent: NewDaoEvent(r.DaoEvent), Message: jsonOrNull(r.Message), ProposalID: r.ProposalID}
+}
+
+// EncodeDaoHistoryCursor is the cursor after a row of a DAO's history with
+// its proposals: height, tx_index+1, msg_index+1, kind (1 for a settle, 0 for
+// a change), proposal_id (0 for a change) and seq.
+func EncodeDaoHistoryCursor(k repository.DaoHistoryKey) string {
+	var kind int64
+	if k.Settle {
+		kind = 1
+	}
+	return EncodeCursor(k.Height, k.TxIndex+1, k.MsgIndex+1, kind, k.ProposalID, k.Seq)
+}
+
+// DecodeDaoHistoryCursor reverses EncodeDaoHistoryCursor. It also decodes a
+// cursor of the history without proposals (EncodeDaoEventCursor) as the key
+// of that change row.
+func DecodeDaoHistoryCursor(cursor string) (*repository.DaoHistoryKey, error) {
+	if keys, err := DecodeCursor(cursor, 6); err == nil {
+		if keys[3] > 1 || (keys[3] == 0 && keys[4] != 0) {
+			return nil, ErrInvalidCursor
+		}
+		return &repository.DaoHistoryKey{Height: keys[0], TxIndex: keys[1] - 1, MsgIndex: keys[2] - 1,
+			Settle: keys[3] == 1, ProposalID: keys[4], Seq: keys[5]}, nil
+	}
+	old, err := DecodeDaoEventCursor(cursor)
+	if err != nil {
+		return nil, err
+	}
+	return &repository.DaoHistoryKey{Height: old.Height, TxIndex: old.TxIndex, MsgIndex: old.MsgIndex, Seq: old.Seq}, nil
+}
