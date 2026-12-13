@@ -90,14 +90,21 @@ func testTxListFiltersByMessageType(t *testing.T, base string, ix *indexer) {
 	one, _, _ := typedTxs(t, base, msgCreateOrder, "", 100)
 	assert.Equal(t, want, one)
 
-	// It composes with the status filter: the out-of-gas order is failed.
+	// It composes with the status filter: the out-of-gas orders at hFailed
+	// and h316 are failed.
+	wantFailed := orderedTxKeys(t, ix, `SELECT DISTINCT m.height, m.tx_index FROM explorer.messages m
+		JOIN explorer.transactions t ON t.height = m.height AND t.tx_index = m.tx_index
+		WHERE m.type_url = $1 AND NOT t.success ORDER BY m.height DESC, m.tx_index DESC`, msgCreateOrder)
+	assert.Equal(t, []string{fmt.Sprintf("%d/2", hFailed), fmt.Sprintf("%d/2", h316)}, wantFailed)
 	failed, items, _ := typedTxs(t, base, msgCreateOrder, "&status=failed", 1)
-	assert.Equal(t, []string{fmt.Sprintf("%d/2", hFailed)}, failed)
-	assert.False(t, items[0].Success)
+	assert.Equal(t, wantFailed, failed)
+	for _, tx := range items {
+		assert.False(t, tx.Success)
+	}
 	wantSucceeded := orderedTxKeys(t, ix, `SELECT DISTINCT m.height, m.tx_index FROM explorer.messages m
 		JOIN explorer.transactions t ON t.height = m.height AND t.tx_index = m.tx_index
 		WHERE m.type_url = $1 AND t.success ORDER BY m.height DESC, m.tx_index DESC`, msgCreateOrder)
-	assert.NotContains(t, wantSucceeded, failed[0])
+	assert.Len(t, wantSucceeded, len(want)-len(wantFailed))
 	succeeded, _, _ := typedTxs(t, base, msgCreateOrder, "&status=success", 3)
 	assert.Equal(t, wantSucceeded, succeeded)
 
