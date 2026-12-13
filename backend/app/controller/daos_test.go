@@ -44,6 +44,12 @@ type fakeDaos struct {
 	countCalls     int
 	eventsTotal    int64
 	eventPageCalls int
+
+	history          []repository.DaoHistoryRow
+	historyTotal     int64
+	historyCalls     int
+	historyPageCalls int
+	historyKey       *repository.DaoHistoryKey
 }
 
 func (f *fakeDaos) Daos(_ context.Context, filter repository.DaoFilter, before *int64, limit int) ([]repository.Dao, error) {
@@ -88,6 +94,22 @@ func (f *fakeDaos) DaoEventsPage(_ context.Context, _ int64, offset int64, limit
 
 func (f *fakeDaos) DaoEventsTotal(context.Context, int64) (int64, error) {
 	return f.eventsTotal, nil
+}
+
+func (f *fakeDaos) DaoHistory(_ context.Context, _ int64, before *repository.DaoHistoryKey, limit int) ([]repository.DaoHistoryRow, error) {
+	f.historyCalls++
+	f.historyKey, f.gotLimit = before, limit
+	return f.history[:min(limit, len(f.history))], nil
+}
+
+func (f *fakeDaos) DaoHistoryPage(_ context.Context, _ int64, offset int64, limit int) ([]repository.DaoHistoryRow, error) {
+	f.historyPageCalls++
+	f.gotOffset, f.gotLimit = offset, limit
+	return f.history[:min(limit, len(f.history))], nil
+}
+
+func (f *fakeDaos) DaoHistoryTotal(context.Context, int64) (int64, error) {
+	return f.historyTotal, nil
 }
 
 func (f *fakeDaos) DaoProposalCount(context.Context, int64) (int64, error) {
