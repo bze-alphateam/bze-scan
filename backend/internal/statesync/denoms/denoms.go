@@ -14,7 +14,10 @@
 // an asset missing from the cache is asked of the chain_registry set. A
 // multi-hop denom also keeps its first hop's chain as the via chain. A
 // denom whose exponent neither the registry nor real bank metadata gives
-// (a testnet chain missing from the registry) gets DefaultExponent, 6.
+// (a chain missing from the registry) gets DefaultExponent, 0: the exponent
+// of the chain's own placeholder metadata, which the BZE apps read too.
+// The registry's exponent replaces it at the next full resync after the
+// chain_registry set has cached the asset.
 //
 // An LP denom is mapped to its pool's two assets through the tradebin pool
 // list (a ulp/<hash> denom, chain v8.2.0+, is the hash of the pool id and
@@ -70,9 +73,10 @@ const (
 const LPExponent = 12
 
 // DefaultExponent is the exponent of a denom whose decimals neither the
-// chain registry nor the bank metadata give: 6, the Cosmos convention the
-// BZE apps assume too.
-const DefaultExponent = 6
+// chain registry nor real bank metadata give: 0, as in the placeholder
+// metadata ibc-go writes for a voucher, which the BZE apps read the
+// decimals from. Prices, amounts and USD values then match the apps'.
+const DefaultExponent = 0
 
 // Kind classifies a base denom by its shape: the native denom, a
 // tokenfactory denom, an IBC voucher or a tradebin liquidity-pool share
@@ -649,8 +653,18 @@ func (s *Set) row(ctx context.Context, denom string, md *banktypes.Metadata, sup
 			return Denom{}, fmt.Errorf("denom %s: metadata: %w", denom, err)
 		}
 		row.Metadata = raw
-	} else if denom == chain.BondDenom {
-		row.Symbol, row.Name, row.Exponent = chain.BondDenomSymbol, chain.BondDenomName, chain.BondDenomExponent
+	}
+	// The native denom without bank metadata, or with metadata that does
+	// not list its display unit, takes the chain's constants; the
+	// metadata's own symbol and name stay when it has them.
+	if !known && denom == chain.BondDenom {
+		if row.Symbol == "" {
+			row.Symbol = chain.BondDenomSymbol
+		}
+		if row.Name == "" {
+			row.Name = chain.BondDenomName
+		}
+		row.Exponent = chain.BondDenomExponent
 		known = true
 	}
 	if row.Kind == KindFactory {

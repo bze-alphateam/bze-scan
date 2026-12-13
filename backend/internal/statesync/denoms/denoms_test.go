@@ -286,8 +286,8 @@ func TestFullResyncMapsTheRecordedDenoms(t *testing.T) {
 
 	u := rows[usdc]
 	assert.Equal(t, denoms.KindIBC, u.Kind)
-	assert.Equal(t, denoms.DefaultExponent, u.Exponent, "ibc-go's placeholder lists no display unit and no registry asset: 6")
-	assert.Equal(t, denoms.DefaultExponent, rows[photon].Exponent)
+	assert.Equal(t, 0, u.Exponent, "ibc-go's placeholder lists no display unit and no registry asset: the chain's 0, as the apps read it")
+	assert.Equal(t, 0, rows[photon].Exponent)
 	assert.Empty(t, u.Creator)
 
 	lp := rows[vdlLP]
@@ -497,7 +497,7 @@ func TestIBCDenomsTakeTheRegistryAssetOfTheirOrigin(t *testing.T) {
 	a := rows[atom]
 	assert.Equal(t, "cosmoshub-4", a.OriginChainID, "the origin is known even when its asset is not cached")
 	assert.Equal(t, "UATOM", a.Symbol)
-	assert.Equal(t, denoms.DefaultExponent, a.Exponent, "no registry asset, placeholder metadata: 6, not 0")
+	assert.Equal(t, 0, a.Exponent, "no registry asset, placeholder metadata: the chain's 0, not 6")
 	assert.Equal(t, []string{"cosmoshub-4"}, p.keys, "the missing asset asks for its chain")
 }
 
@@ -803,4 +803,64 @@ func TestEveryWriteRebuildsTheAssetList(t *testing.T) {
 	require.Error(t, set.FullResync(context.Background()))
 	require.Error(t, set.ResyncOne(context.Background(), vdl))
 	assert.Equal(t, 2, lists.n, "nothing written, nothing to rebuild")
+}
+
+// bankWith answers TotalSupply with the given coins and DenomsMetadata with
+// the given metadata.
+type bankWith struct {
+	*fakeNode
+	coins sdk.Coins
+	metas []banktypes.Metadata
+}
+
+func (b bankWith) TotalSupply(context.Context, *banktypes.QueryTotalSupplyRequest, ...grpc.CallOption) (*banktypes.QueryTotalSupplyResponse, error) {
+	return &banktypes.QueryTotalSupplyResponse{Supply: b.coins}, nil
+}
+
+func (b bankWith) DenomsMetadata(context.Context, *banktypes.QueryDenomsMetadataRequest, ...grpc.CallOption) (*banktypes.QueryDenomsMetadataResponse, error) {
+	return &banktypes.QueryDenomsMetadataResponse{Metadatas: b.metas}, nil
+}
+
+func TestTheNativeDenomKeepsItsExponentWhenItsMetadataListsNoDisplayUnit(t *testing.T) {
+	n, st := newFakeNode(t), &fakeStore{}
+	bank := bankWith{fakeNode: n, coins: sdk.NewCoins(sdk.NewCoin("ubze", sdkmath.NewInt(5))),
+		metas: []banktypes.Metadata{{Base: "ubze", Display: "bze",
+			DenomUnits: []*banktypes.DenomUnit{{Denom: "ubze", Exponent: 0}}}}}
+	set := denoms.New(denoms.Deps{Bank: bank, TokenFactory: n, Tradebin: n, Store: st}, 0)
+	require.NoError(t, set.FullResync(context.Background()))
+	bze := byDenom(st.last(t))["ubze"]
+	assert.Equal(t, 6, bze.Exponent, "the chain's constants, not the unknown default 0")
+	assert.Equal(t, "BZE", bze.Symbol, "the metadata names none: the chain's")
+	assert.Equal(t, "BeeZee", bze.Name)
+
+	// A listed display unit still wins.
+	bank.metas[0].DenomUnits = append(bank.metas[0].DenomUnits, &banktypes.DenomUnit{Denom: "bze", Exponent: 3})
+	bank.metas[0].Symbol = "BZE"
+	set = denoms.New(denoms.Deps{Bank: bank, TokenFactory: n, Tradebin: n, Store: st}, 0)
+	require.NoError(t, set.FullResync(context.Background()))
+	assert.Equal(t, 3, byDenom(st.last(t))["ubze"].Exponent)
+}
+
+func TestAFactoryDenomWithoutMetadataGetsTheChainsZero(t *testing.T) {
+	n, st := newFakeNode(t), &fakeStore{}
+	set := denoms.New(denoms.Deps{Bank: supplyOnly{n, sdk.NewCoin(vdl, sdkmath.NewInt(5))}, TokenFactory: n, Tradebin: n, Store: st}, 0)
+	require.NoError(t, set.FullResync(context.Background()))
+	assert.Equal(t, 0, byDenom(st.last(t))[vdl].Exponent, "no metadata, no registry: 0 as the apps read it, not 6")
+}
+
+func TestAnUnknownIBCExponentHealsAtTheNextFullResync(t *testing.T) {
+	l := &fakeLookup{channels: map[string]string{"channel-11": "cosmoshub-4"}, assets: map[string]*denoms.RegistryAsset{}}
+	set, st, p := ibcSet(t, l)
+	require.NoError(t, set.FullResync(context.Background()))
+	assert.Equal(t, 0, byDenom(st.last(t))[atom].Exponent, "no registry asset yet: the chain's 0")
+	assert.Contains(t, p.keys, "cosmoshub-4", "the miss asks the chain_registry set")
+
+	// The chain_registry set cached the asset; the next full resync rewrites
+	// the exponent.
+	l.assets["cosmoshub-4|uatom"] = &denoms.RegistryAsset{Symbol: "ATOM", Name: "Cosmos Hub Atom", Exponent: six()}
+	require.NoError(t, set.FullResync(context.Background()))
+	a := byDenom(st.last(t))[atom]
+	assert.True(t, st.last(t).Full)
+	assert.Equal(t, 6, a.Exponent, "the registry's exponent replaces the 0")
+	assert.Equal(t, "ATOM", a.Symbol)
 }
