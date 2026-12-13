@@ -1960,6 +1960,11 @@ path's first channel in `explorer.ibc_channels` (null until the IBC channels
 sync fills it). Its symbol, name, exponent and logo then come from the
 registry asset `(origin chain, base denom)` and win over the bank metadata,
 which for a voucher is ibc-go's placeholder (`UUSDC`, exponent 0). A
+denom whose exponent neither the registry nor real bank metadata gives (its
+chain or asset not in the registry yet) keeps that placeholder's 0, the
+decimals the BZE apps read from the chain too, so its amounts, prices and USD
+values are in base units like theirs; the registry's exponent replaces it at
+the first resync after the asset is cached. A
 multi-hop denom (`transfer/channel-0/transfer/channel-94814/uatone`) is
 followed through the first hop chain's asset for the rest of the path
 (`ibc/` + SHA-256 of it) and its earliest IBC trace to the home chain, which

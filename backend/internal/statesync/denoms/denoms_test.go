@@ -286,8 +286,8 @@ func TestFullResyncMapsTheRecordedDenoms(t *testing.T) {
 
 	u := rows[usdc]
 	assert.Equal(t, denoms.KindIBC, u.Kind)
-	assert.Equal(t, denoms.DefaultExponent, u.Exponent, "ibc-go's placeholder lists no display unit and no registry asset: 6")
-	assert.Equal(t, denoms.DefaultExponent, rows[photon].Exponent)
+	assert.Equal(t, 0, u.Exponent, "ibc-go's placeholder lists no display unit and no registry asset: the chain's 0, as the apps read it")
+	assert.Equal(t, 0, rows[photon].Exponent)
 	assert.Empty(t, u.Creator)
 
 	lp := rows[vdlLP]
@@ -497,7 +497,7 @@ func TestIBCDenomsTakeTheRegistryAssetOfTheirOrigin(t *testing.T) {
 	a := rows[atom]
 	assert.Equal(t, "cosmoshub-4", a.OriginChainID, "the origin is known even when its asset is not cached")
 	assert.Equal(t, "UATOM", a.Symbol)
-	assert.Equal(t, denoms.DefaultExponent, a.Exponent, "no registry asset, placeholder metadata: 6, not 0")
+	assert.Equal(t, 0, a.Exponent, "no registry asset, placeholder metadata: the chain's 0, not 6")
 	assert.Equal(t, []string{"cosmoshub-4"}, p.keys, "the missing asset asks for its chain")
 }
 

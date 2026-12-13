@@ -14,7 +14,9 @@
 // an asset missing from the cache is asked of the chain_registry set. A
 // multi-hop denom also keeps its first hop's chain as the via chain. A
 // denom whose exponent neither the registry nor real bank metadata gives
-// (a testnet chain missing from the registry) gets DefaultExponent, 6.
+// (a chain missing from the registry) gets DefaultExponent, 0: the exponent
+// of the chain's own placeholder metadata, which the BZE apps read too.
+// It is rewritten from the registry once its asset is cached.
 //
 // An LP denom is mapped to its pool's two assets through the tradebin pool
 // list (a ulp/<hash> denom, chain v8.2.0+, is the hash of the pool id and
@@ -70,9 +72,10 @@ const (
 const LPExponent = 12
 
 // DefaultExponent is the exponent of a denom whose decimals neither the
-// chain registry nor the bank metadata give: 6, the Cosmos convention the
-// BZE apps assume too.
-const DefaultExponent = 6
+// chain registry nor real bank metadata give: 0, as in the placeholder
+// metadata ibc-go writes for a voucher, which the BZE apps read the
+// decimals from. Prices, amounts and USD values then match the apps'.
+const DefaultExponent = 0
 
 // Kind classifies a base denom by its shape: the native denom, a
 // tokenfactory denom, an IBC voucher or a tradebin liquidity-pool share
