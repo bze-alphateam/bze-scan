@@ -79,6 +79,7 @@ type fakeReader struct {
 	gotBefore  *int64
 	gotTxKey   *repository.TxKey
 	gotSuccess *bool
+	gotTxType  string
 	gotLimit   int
 	gotHash    string
 	gotStatus  *string
@@ -252,8 +253,8 @@ func (f *fakeReader) Block(_ context.Context, height int64) (*repository.Block, 
 	return f.block, nil
 }
 
-func (f *fakeReader) Txs(_ context.Context, before *repository.TxKey, success *bool, limit int) ([]repository.TxSummary, error) {
-	f.gotTxKey, f.gotSuccess, f.gotLimit = before, success, limit
+func (f *fakeReader) Txs(_ context.Context, before *repository.TxKey, success *bool, typeURL string, limit int) ([]repository.TxSummary, error) {
+	f.gotTxKey, f.gotSuccess, f.gotTxType, f.gotLimit = before, success, typeURL, limit
 	return f.txs[:min(limit, len(f.txs))], f.err
 }
 
@@ -674,6 +675,55 @@ func TestTxsFiltersByStatus(t *testing.T) {
 
 	rec = get(t, e, "/txs?status=pending")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestTxsFiltersByMessageType(t *testing.T) {
+	f := &fakeReader{txs: []repository.TxSummary{{Height: 5, TxIndex: 1, Hash: "A"}, {Height: 5, TxIndex: 0, Hash: "B"}}}
+	e := newAPI(f)
+
+	rec := get(t, e, "/txs?limit=1&type=/bze.rewards.MsgExitStaking")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/bze.rewards.MsgExitStaking", f.gotTxType)
+	assert.Equal(t, 2, f.gotLimit)
+	assert.Nil(t, f.gotSuccess)
+	page := decode[dto.List[dto.TxSummary]](t, rec)
+	require.Len(t, page.Items, 1)
+	require.NotNil(t, page.NextCursor, "the same keyset cursor as without a type")
+	assert.Equal(t, "no-store", rec.Header().Get(echo.HeaderCacheControl))
+
+	// It composes with the cursor and the status filter.
+	rec = get(t, e, "/txs?type=%2Fbze.rewards.MsgExitDenomReward&status=success&cursor="+*page.NextCursor)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/bze.rewards.MsgExitDenomReward", f.gotTxType)
+	require.NotNil(t, f.gotSuccess)
+	assert.True(t, *f.gotSuccess)
+	assert.Equal(t, &repository.TxKey{Height: 5, TxIndex: 1}, f.gotTxKey)
+
+	// Absent or empty: no type filter, as for the other filters.
+	for _, path := range []string{"/txs", "/txs?type="} {
+		f.gotTxType = "unset"
+		rec = get(t, e, path)
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Empty(t, f.gotTxType, path)
+	}
+
+	// A pre-v8 BZE type URL reads as the canonical URL the explorer stores.
+	get(t, e, "/txs?type=/bze.v1.rewards.MsgExitStaking")
+	assert.Equal(t, "/bze.rewards.MsgExitStaking", f.gotTxType)
+
+	// Well-formed but never seen: passed through, the reader finds nothing.
+	get(t, e, "/txs?type=/no.such.MsgAtAll")
+	assert.Equal(t, "/no.such.MsgAtAll", f.gotTxType)
+
+	f.gotTxType = "unset"
+	for _, typ := range []string{"bze.rewards.MsgExitStaking", "/", "/MsgSend", "/bze..MsgSend", "/bze.rewards.",
+		"/bze.rewards.Msg%20Exit", "/1bze.MsgSend", "/bze.rewards.MsgExitStaking%2F", "%2Fcosmos.bank.v1beta1.MsgSend%3B",
+		"/a." + strings.Repeat("b", 256)} {
+		rec = get(t, e, "/txs?type="+typ)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, typ)
+		assert.Equal(t, "bad_request", errorCode(t, rec), typ)
+	}
+	assert.Equal(t, "unset", f.gotTxType, "a rejected type never reaches the reader")
 }
 
 func TestTxByHash(t *testing.T) {
