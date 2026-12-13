@@ -16,7 +16,8 @@
 // denom whose exponent neither the registry nor real bank metadata gives
 // (a chain missing from the registry) gets DefaultExponent, 0: the exponent
 // of the chain's own placeholder metadata, which the BZE apps read too.
-// It is rewritten from the registry once its asset is cached.
+// The registry's exponent replaces it at the next full resync after the
+// chain_registry set has cached the asset.
 //
 // An LP denom is mapped to its pool's two assets through the tradebin pool
 // list (a ulp/<hash> denom, chain v8.2.0+, is the hash of the pool id and
@@ -652,8 +653,18 @@ func (s *Set) row(ctx context.Context, denom string, md *banktypes.Metadata, sup
 			return Denom{}, fmt.Errorf("denom %s: metadata: %w", denom, err)
 		}
 		row.Metadata = raw
-	} else if denom == chain.BondDenom {
-		row.Symbol, row.Name, row.Exponent = chain.BondDenomSymbol, chain.BondDenomName, chain.BondDenomExponent
+	}
+	// The native denom without bank metadata, or with metadata that does
+	// not list its display unit, takes the chain's constants; the
+	// metadata's own symbol and name stay when it has them.
+	if !known && denom == chain.BondDenom {
+		if row.Symbol == "" {
+			row.Symbol = chain.BondDenomSymbol
+		}
+		if row.Name == "" {
+			row.Name = chain.BondDenomName
+		}
+		row.Exponent = chain.BondDenomExponent
 		known = true
 	}
 	if row.Kind == KindFactory {

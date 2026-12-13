@@ -1925,7 +1925,8 @@ the denom's shape: `native` for `ubze`, `factory` for `factory/…`, `ibc` for
 metadata and `exponent` is its display unit's (0 when the display unit is not
 listed, as in the placeholder metadata ibc-go writes for every IBC voucher);
 `ubze` has
-no bank metadata and takes the chain's constants (BZE, exponent 6), and a
+no bank metadata and takes the chain's constants (BZE, exponent 6; also when
+its metadata does not list its display unit), and a
 pool share's exponent is 12 whatever its metadata says (6), as the BZE apps
 show pool shares (`LP_ASSETS_DECIMALS`). A factory
 denom's `creator` is the address in it and `admin` the tokenfactory admin
@@ -1963,8 +1964,11 @@ which for a voucher is ibc-go's placeholder (`UUSDC`, exponent 0). A
 denom whose exponent neither the registry nor real bank metadata gives (its
 chain or asset not in the registry yet) keeps that placeholder's 0, the
 decimals the BZE apps read from the chain too, so its amounts, prices and USD
-values are in base units like theirs; the registry's exponent replaces it at
-the first resync after the asset is cached. A
+values are in base units like theirs (a factory denom without a listed
+display unit likewise gets 0). The miss marks the chain_registry set dirty;
+once it has cached the asset, the registry's exponent replaces the 0 at the
+next hourly full resync of the denoms (a denom seen in a block is resynced
+only while unknown). A
 multi-hop denom (`transfer/channel-0/transfer/channel-94814/uatone`) is
 followed through the first hop chain's asset for the rest of the path
 (`ibc/` + SHA-256 of it) and its earliest IBC trace to the home chain, which
