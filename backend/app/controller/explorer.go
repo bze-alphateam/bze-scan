@@ -16,6 +16,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/classify"
 	"github.com/bze-alphateam/bze-scan/backend/internal/labels"
 )
@@ -49,7 +50,7 @@ const (
 type ExplorerReader interface {
 	Blocks(ctx context.Context, before *int64, limit int) ([]repository.BlockSummary, error)
 	Block(ctx context.Context, height int64) (*repository.Block, error)
-	Txs(ctx context.Context, before *repository.TxKey, success *bool, limit int) ([]repository.TxSummary, error)
+	Txs(ctx context.Context, before *repository.TxKey, success *bool, typeURL string, limit int) ([]repository.TxSummary, error)
 	Tx(ctx context.Context, hash string) (*repository.Tx, error)
 	// Transfers returns the transfers of the transaction at (height,
 	// txIndex), or of the block itself for repository.BlockTxIndex.
@@ -344,8 +345,9 @@ func (h *ExplorerController) ChainEvents(c *echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-// Txs serves GET /api/v1/txs?cursor&limit&status=success|failed:
-// transactions by height and index descending.
+// Txs serves GET /api/v1/txs?cursor&limit&status=success|failed&type:
+// transactions by height and index descending; with type (a message type
+// URL), only those with at least one top-level message of that type.
 func (h *ExplorerController) Txs(c *echo.Context) error {
 	limit, err := parseLimit(c)
 	if err != nil {
@@ -366,8 +368,12 @@ func (h *ExplorerController) Txs(c *echo.Context) error {
 	default:
 		return echo.NewHTTPError(http.StatusBadRequest, "status must be success or failed")
 	}
+	typeURL, err := parseMsgType(c)
+	if err != nil {
+		return err
+	}
 
-	rows, err := h.repo.Txs(c.Request().Context(), before, success, limit+1)
+	rows, err := h.repo.Txs(c.Request().Context(), before, success, typeURL, limit+1)
 	if err != nil {
 		return err
 	}
@@ -652,6 +658,29 @@ func (h *ExplorerController) searchNames(ctx context.Context, q string) ([]dto.S
 		out = append(out, dto.SearchResult{Type: dto.ResultAccount, ID: l.Address, Label: l.Name})
 	}
 	return out, nil
+}
+
+// maxMsgTypeLen bounds a message type URL query parameter.
+const maxMsgTypeLen = 256
+
+// msgTypeURL is a message type URL: a slash, then a dotted protobuf full
+// name (/cosmos.bank.v1beta1.MsgSend, /bze.rewards.MsgExitStaking).
+var msgTypeURL = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$`)
+
+// parseMsgType returns the type query parameter as the canonical type URL
+// the explorer stores (a pre-v8 BZE URL maps to its current one), or "" when
+// there is none (absent or empty, as for every other filter). A type URL no
+// message has is valid and matches nothing.
+func parseMsgType(c *echo.Context) (string, error) {
+	s := c.QueryParam("type")
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > maxMsgTypeLen || !msgTypeURL.MatchString(s) {
+		return "", echo.NewHTTPError(http.StatusBadRequest,
+			"type must be a message type URL such as /cosmos.bank.v1beta1.MsgSend")
+	}
+	return chain.CanonicalTypeURL(s), nil
 }
 
 func parseLimit(c *echo.Context) (int, error) {

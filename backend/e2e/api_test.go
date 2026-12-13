@@ -85,6 +85,8 @@ func TestAPI(t *testing.T) {
 		"cors":                          testCORSHeadersWhenConfigured,
 		"partition pruning":             testListQueriesPrunePartitions,
 		"failed txs index":              testFailedTxsUseTheirIndex,
+		"tx list type filter":           testTxListFiltersByMessageType,
+		"tx type filter index":          testTxTypeFilterUsesTheTypeIndex,
 		"stake movements":               testStakeMovementsFromTheStoredEvents,
 	} {
 		t.Run(name, func(t *testing.T) { test(t, base, ix) })
@@ -365,6 +367,7 @@ func scannedRelations(t *testing.T, pool *pgxpool.Pool, sql string, args []any) 
 }
 
 type planNode struct {
+	NodeType string     `json:"Node Type"`
 	Relation string     `json:"Relation Name"`
 	Index    string     `json:"Index Name"`
 	Plans    []planNode `json:"Plans"`
@@ -380,7 +383,7 @@ func testFailedTxsUseTheirIndex(t *testing.T, _ string, ix *indexer) {
 	defer pool.Close()
 	rec := &recordingDB{Pool: pool}
 	failed := false
-	_, err = repository.NewExplorer(rec).Txs(ctx, nil, &failed, 26)
+	_, err = repository.NewExplorer(rec).Txs(ctx, nil, &failed, "", 26)
 	require.NoError(t, err)
 
 	conn, err := pool.Acquire(ctx)
@@ -434,7 +437,7 @@ func testListQueriesPrunePartitions(t *testing.T, _ string, ix *indexer) {
 	}
 	assert.NotContains(t, rels, migrations.PartitionName("blocks", hSend), "the next partition up is not read")
 
-	_, err = repo.Txs(ctx, &repository.TxKey{Height: cursor, TxIndex: 0}, nil, 2)
+	_, err = repo.Txs(ctx, &repository.TxKey{Height: cursor, TxIndex: 0}, nil, "", 2)
 	require.NoError(t, err)
 	// The first message is a lookup in the messages partitions up to the
 	// cursor.

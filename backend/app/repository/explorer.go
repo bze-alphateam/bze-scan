@@ -287,24 +287,30 @@ func (r *Explorer) Block(ctx context.Context, height int64) (*Block, error) {
 
 // Txs lists up to limit transactions by height and index descending, below
 // before when it is set, only the successful (or only the failed) ones when
-// success is set.
-func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, limit int) ([]TxSummary, error) {
+// success is set, and only those with a message of typeURL when it is not
+// empty (once each, however many such messages they have).
+func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, typeURL string, limit int) ([]TxSummary, error) {
 	var args []any
 	arg := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
 	where, bound := "", ""
+	var h, i string
 	if before != nil {
 		// The plain height predicate is what prunes the partitions; the row
 		// comparison alone does not.
-		h, i := arg(before.Height), arg(before.TxIndex)
+		h, i = arg(before.Height), arg(before.TxIndex)
 		where = ` AND t.height <= ` + h + ` AND (t.height, t.tx_index) < (` + h + `, ` + i + `)`
 		bound = "<= " + h
 	}
+	from := `explorer.transactions t`
+	if typeURL != "" {
+		from = txsOfType(arg(typeURL), h, i)
+	}
 	q := `SELECT t.height, t.tx_index, t.hash, t.time, t.success, t.msg_count, t.msg_types, t.fee, t.signers[1],
 		` + firstMessageCols + `
-		FROM explorer.transactions t` + firstMessageJoin(bound) + ` WHERE true` + where
+		FROM ` + from + firstMessageJoin(bound) + ` WHERE true` + where
 	// A literal, not a parameter: a generic plan cannot prove a parameter
 	// matches the partial index on failed transactions.
 	switch {
@@ -328,6 +334,28 @@ func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, limit 
 		finish()
 		return t, err
 	})
+}
+
+// txsOfType is the FROM clause of the transactions with a message of type
+// (a placeholder): the first such message of each (mt, read from
+// idx_messages_type newest first), joined to its transaction. Keeping only a
+// transaction's first match, instead of a DISTINCT subquery, leaves the
+// statement one level deep, so the LIMIT reaches the index scan and it stops
+// once the page is full. h and i are the cursor's placeholders, empty
+// without one: they bound the index range and keep the partition pruning of
+// messages visible in the plan.
+func txsOfType(typ, h, i string) string {
+	mtBound, dupBound := "", ""
+	if h != "" {
+		mtBound = ` AND mt.height <= ` + h + ` AND (mt.height, mt.tx_index) < (` + h + `, ` + i + `)`
+		dupBound = ` AND d.height <= ` + h
+	}
+	return `explorer.messages mt
+		JOIN explorer.transactions t ON t.height = mt.height AND t.tx_index = mt.tx_index
+		 AND mt.type_url = ` + typ + mtBound + `
+		 AND NOT EXISTS (SELECT 1 FROM explorer.messages d
+			 WHERE d.height = mt.height AND d.tx_index = mt.tx_index AND d.msg_index < mt.msg_index
+			 AND d.type_url = ` + typ + dupBound + `)`
 }
 
 // Tx returns the transaction with hash (upper-case hex) and its messages in
