@@ -270,8 +270,8 @@ func seedCrossDaoSettles(t *testing.T, e *syncEnv) {
 	require.NoError(t, err)
 }
 
-// proposalIDs maps each row's label to its top-level proposal_id (0 for null).
-func proposalIDs(t *testing.T, base string, dao int) map[string]int64 {
+// historyProposalIDs maps each row's label to its top-level proposal_id (0 for null).
+func historyProposalIDs(t *testing.T, base string, dao int) map[string]int64 {
 	t.Helper()
 	l := getOK[dto.List[dto.DaoHistoryItem]](t, fmt.Sprintf("%s/daos/%d/history?include=proposals&limit=100", base, dao))
 	out := map[string]int64{}
@@ -301,10 +301,10 @@ func TestDaoHistoryProposalIDCountsOnlyTheDaosOwnSettles(t *testing.T) {
 		"1 EventDaoMetadataUpdated": 0,
 		"0 settle 601 executed":     601, // DAO 61's 611 in the same block is not counted
 		"0 EventDaoConfigUpdated":   601,
-	}, proposalIDs(t, base, 60))
+	}, historyProposalIDs(t, base, 60))
 	assert.Equal(t, map[string]int64{
 		"2 settle 612 executed":   612,
 		"0 settle 611 executed":   611,
 		"0 EventDaoConfigUpdated": 611,
-	}, proposalIDs(t, base, 61))
+	}, historyProposalIDs(t, base, 61))
 }
