@@ -321,6 +321,8 @@ const hEdge = hHist + 20
 // seedSettleEdges writes DAO 70's history around two settles the other
 // seeds leave out:
 //   - hEdge tx 0: the creation;
+//   - hEdge tx 1: one message settling proposal 703 of DAO 70 and 797, a
+//     proposal indexed without its DAO (dao_id NULL);
 //   - hEdge+1 tx 0: one message (an authz exec) settling proposal 701 twice:
 //     the run failed (seq 0), then the retry executed (seq 1) and ran one
 //     change (seq 6). The same message settles 799, a proposal indexed
@@ -333,11 +335,13 @@ func seedSettleEdges(t *testing.T, e *syncEnv) {
 		(70, 'bze1edge70', 'static_list', 'Edges', $1)`, daoAdmin)
 	require.NoError(t, err)
 	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposals (id, dao_id, title, status) VALUES
-		(701, 70, 'Twice', 'executed'), (702, 70, 'Expired', 'expired'),
-		(798, NULL, 'No DAO, block', 'executed'), (799, NULL, 'No DAO, message', 'executed')`)
+		(701, 70, 'Twice', 'executed'), (702, 70, 'Expired', 'expired'), (703, 70, 'Alone', 'executed'),
+		(797, NULL, 'No DAO, with 703', 'executed'), (798, NULL, 'No DAO, block', 'executed'), (799, NULL, 'No DAO, message', 'executed')`)
 	require.NoError(t, err)
 	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposal_settles (proposal_id, height, tx_index, msg_index, seq, tx_hash,
 			time, status, executed, execution_error, expedited_early) VALUES
+		(703, $1, 1, 0, 0, 'E0b', '2026-12-03 10:00:00+00', 'executed', true, NULL, false),
+		(797, $1, 1, 0, 0, 'E0b', '2026-12-03 10:00:00+00', 'executed', true, NULL, false),
 		(701, $1 + 1, 0, 0, 0, 'E1', '2026-12-03 10:01:00+00', 'execution_failed', false, 'boom', false),
 		(701, $1 + 1, 0, 0, 1, 'E1', '2026-12-03 10:01:00+00', 'executed', true, NULL, false),
 		(799, $1 + 1, 0, 0, 0, 'E1', '2026-12-03 10:01:00+00', 'executed', true, NULL, false),
@@ -350,6 +354,7 @@ func seedSettleEdges(t *testing.T, e *syncEnv) {
 	require.NoError(t, err)
 	_, err = e.db.Exec(`INSERT INTO explorer.messages (height, tx_index, msg_index, type_url, sender, body) VALUES
 		($1, 0, 0, '/bze.dao.MsgCreateDao', 'bze1a', '{"name":"Edges"}'),
+		($1, 1, 0, '/cosmos.authz.v1beta1.MsgExec', 'bze1a', '{"grantee":"bze1b","msgs":[]}'),
 		($1 + 1, 0, 0, '/cosmos.authz.v1beta1.MsgExec', 'bze1a', '{"grantee":"bze1a","msgs":[]}')`, hEdge)
 	require.NoError(t, err)
 }
@@ -360,7 +365,7 @@ func seedSettleEdges(t *testing.T, e *syncEnv) {
 var wantEdges = []string{
 	"settle 702 expired",
 	"settle 701 executed", "settle 701 execution_failed", "EventDaoConfigUpdated",
-	"EventDaoCreated",
+	"settle 703 executed", "EventDaoCreated",
 }
 
 // One proposal settled twice in one message: both settles are rows, the
@@ -396,7 +401,7 @@ func TestDaoHistoryKeepsTwoSettlesOfOneProposalInOneMessage(t *testing.T) {
 		l := getOK[dto.PagedList[dto.DaoHistoryItem]](t,
 			fmt.Sprintf("%s/daos/70/history?include=proposals&page=%d&limit=2", base, n))
 		require.NotNil(t, l.Total)
-		assert.Equal(t, int64(5), *l.Total, "2 events + 3 settles of the DAO's own proposals")
+		assert.Equal(t, int64(6), *l.Total, "2 events + 4 settles of the DAO's own proposals")
 		for _, it := range l.Items {
 			labels = append(labels, historyLabel(t, it))
 		}
@@ -423,19 +428,23 @@ func TestDaoHistoryLeavesOutSettlesOfProposalsWithoutADao(t *testing.T) {
 	seedSettleEdges(t, e)
 	base := e.serveAPI(t)
 
-	r := fetch(t, base+"/daos/70/history?include=proposals&limit=100")
-	require.Equal(t, http.StatusOK, r.status, string(r.body))
-	assert.NotContains(t, string(r.body), `"proposal_id":798`)
-	assert.NotContains(t, string(r.body), `"proposal_id":799`)
-
 	items, labels := walkDaoHistory(t, base, 70, "include=proposals&", 100)
 	assert.Equal(t, wantEdges, labels)
+	require.Len(t, items, len(wantEdges))
 	// 702 expired in the block where 798 (no DAO) settled: still the one
 	// settle of DAO 70 at that key, so the row names it.
 	require.NotNil(t, items[0].ProposalID)
 	assert.Equal(t, int64(702), *items[0].ProposalID)
+	// 703 settled in the message that also settled 797 (no DAO): 703 is the
+	// one settle of DAO 70 in it, so the row names it and carries that
+	// message's body.
+	require.NotNil(t, items[4].ProposalID)
+	assert.Equal(t, int64(703), *items[4].ProposalID)
+	assert.JSONEq(t, `{"grantee":"bze1b","msgs":[]}`, string(items[4].Message))
+	// The creation, in the other transaction of that block, is no settle's row.
+	assert.Nil(t, items[5].ProposalID)
 
 	p := getOK[dto.PagedList[dto.DaoHistoryItem]](t, base+"/daos/70/history?include=proposals&page=1")
 	require.NotNil(t, p.Total)
-	assert.Equal(t, int64(5), *p.Total)
+	assert.Equal(t, int64(6), *p.Total, "2 events + 4 own settles; 797, 798 and 799 are not counted")
 }
