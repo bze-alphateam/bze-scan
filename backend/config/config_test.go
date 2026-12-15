@@ -13,7 +13,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/marketmerge"
 )
 
-var configVars = []string{"HTTP_ADDR", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "NODE_RPC_URL", "CHAIN_ID", "INDEXER_ENABLED", "CORS_ALLOWED_ORIGINS",
+var configVars = []string{"HTTP_ADDR", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "NODE_RPC_URL", "CHAIN_ID", "INDEXER_ENABLED",
 	"NODE_GRPC_ADDR", "NODE_GRPC_TLS",
 	"ARCHIVE_RPC_URL", "ARCHIVE_RPC_RETRY_URL", "STATUS_INTERVAL", "STATUS_HEIGHT_TOLERANCE",
 	"RAW_CACHE_MAX_ENTRIES", "RAW_CACHE_TTL",
@@ -246,31 +246,6 @@ func TestLoadRejectsInvalidIndexerSettings(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), key)
 		})
-	}
-}
-
-func TestLoadCORSAllowedOrigins(t *testing.T) {
-	isolate(t)
-	t.Setenv("CORS_ALLOWED_ORIGINS", " https://scan.getbze.com, http://localhost:3000 ,,")
-
-	cfg, err := config.Load()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"https://scan.getbze.com", "http://localhost:3000"}, cfg.CORSAllowedOrigins)
-
-	t.Setenv("CORS_ALLOWED_ORIGINS", "*")
-	cfg, err = config.Load()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"*"}, cfg.CORSAllowedOrigins)
-}
-
-func TestLoadRejectsInvalidCORSOrigins(t *testing.T) {
-	for _, v := range []string{"scan.getbze.com", "ftp://scan.getbze.com", "https://scan.getbze.com/path", "https://"} {
-		isolate(t)
-		t.Setenv("CORS_ALLOWED_ORIGINS", v)
-
-		_, err := config.Load()
-		require.Error(t, err, v)
-		assert.Contains(t, err.Error(), "CORS_ALLOWED_ORIGINS", v)
 	}
 }
 

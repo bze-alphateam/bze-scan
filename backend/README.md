@@ -84,7 +84,6 @@ documented template with the defaults:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `HTTP_ADDR` | `:8080` | listen address of the HTTP API |
-| `CORS_ALLOWED_ORIGINS` | empty | comma-separated origins allowed to call the API from a browser, or `*`; empty sends no CORS headers |
 | `LOG_LEVEL` | `info` | logrus level |
 | `LOG_FORMAT` | `text` | `text` or `json` |
 | `DATABASE_URL` | none | PostgreSQL URL of the node's database; required by `migrate` and `serve` (the API reads it, with or without the indexer). Never logged |
@@ -349,8 +348,8 @@ every later route follows:
   answers by height join nothing and are `public, max-age=31536000, immutable`,
   except a raw `/commit` that is not `"canonical": true` (a node's seen commit,
   asked at its tip), which is `public, max-age=60`.
-- **CORS** only for the origins in `CORS_ALLOWED_ORIGINS` (the
-  aggregator-compatible routes below and the asset list answer any origin).
+- **No CORS headers**: the reverse proxy in front of the API sets CORS (and
+  any other edge header), so the backend never sends `Access-Control-*`.
 - **Request log**: one info line per request with method, path, status,
   duration and request id.
 
@@ -525,8 +524,7 @@ then defaults:
 its JSON, for the list of every asset's denom and version. A rebuild that
 changes nothing keeps it. Both routes send `ETag: "<version>"` (the list's,
 or the asset's) and `Cache-Control: public, max-age=30`; a request whose
-`If-None-Match` holds that ETag answers 304 without a body. They answer CORS
-from any origin, whatever `CORS_ALLOWED_ORIGINS` says. Before the first build
+`If-None-Match` holds that ETag answers 304 without a body. Before the first build
 after a start they answer 503 `upstream_error` (`no-store`).
 
 **Curation file.** `internal/assets/curation.json`, embedded in the binary,
@@ -550,10 +548,7 @@ They live in their own route group, `server.CompatPrefix`
 from the aggregator is added to that group, with controllers of its own
 (`app/controller/compat_*.go`, shapes in `app/dto/compat.go`). None of the
 `/api/v1` conventions apply: no `{items,next_cursor}` envelope, no
-pagination, no cache headers the aggregator does not send. They always
-answer CORS with `Access-Control-Allow-Origin: *`, whatever
-`CORS_ALLOWED_ORIGINS` says, because browsers call them directly the way
-they call the aggregator; `/api/v1` keeps its configured origins. An empty
+pagination, no cache headers the aggregator does not send. An empty
 result is `[]`, never `null`.
 
 | Route | Answers |

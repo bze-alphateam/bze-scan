@@ -339,8 +339,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 			Exponents: dexunits.NewPGStore(apiPool), Log: log.StandardLogger()}),
 		CompatHistory: tradehistory.New(tradehistory.Deps{Store: tradehistory.NewPGStore(apiPool),
 			Exponents: dexunits.NewPGStore(apiPool), Log: log.StandardLogger()}),
-		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
-		Log:                log.StandardLogger(),
+		Log: log.StandardLogger(),
 	})
 	components := []component{
 		{name: "http", run: func(ctx context.Context) error {

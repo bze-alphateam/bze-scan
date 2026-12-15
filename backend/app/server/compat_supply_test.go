@@ -128,7 +128,7 @@ func TestCompatSupplyOfBZE(t *testing.T) {
 	assert.Equal(t, 1, node.poolCalls)
 
 	rec := corsRequest(e, http.MethodGet, "/aggregator/api/supply/total", "https://getbze.com")
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 }
 
 func TestCompatCirculatingSupplyOfAnotherDenomIsItsTotal(t *testing.T) {

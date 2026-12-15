@@ -117,7 +117,7 @@ func TestCompatTickersOverTheStoredTrades(t *testing.T) {
 			[]byte(`{"amount":{"denom":"`+lp+`","amount":"1000000000000"}}`))
 	}
 
-	base := e.serveCompat(t, "https://explorer.getbze.com", func(cfg *config.Config) {
+	base := e.serveCompat(t, func(cfg *config.Config) {
 		cfg.NodeGRPCAddr = e.grpc.Addr
 		cfg.USDCDenom = usdcDenom
 		cfg.CoinGeckoMergedMarkets = marketmerge.Merges{tickerCoreyPool: tickerVDLPool}
@@ -125,7 +125,7 @@ func TestCompatTickersOverTheStoredTrades(t *testing.T) {
 	get := func(query string) string {
 		r := fetch(t, base+"/aggregator/api/dex/tickers"+query, "Origin", "https://dex.getbze.com")
 		require.Equal(t, http.StatusOK, r.status, string(r.body))
-		assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+		assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 		return string(r.body)
 	}
 

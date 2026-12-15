@@ -270,14 +270,14 @@ func TestCompatArticlesNeedAFeed(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, serve(t, server.New(server.Deps{}), http.MethodGet, "/aggregator/api/articles/medium").Code)
 }
 
-func TestCompatArticlesAllowAnyOrigin(t *testing.T) {
+func TestCompatArticlesSendNoCORSHeaders(t *testing.T) {
 	doer := &feedDoer{body: rss()}
 	lg, _ := logtest.NewNullLogger()
 	feed := medium.NewFeed(medium.FeedDeps{Source: medium.New(doer, mediumURL), Log: lg, Clock: &compatClock{now: time.Unix(1000, 0)}})
-	e := server.New(server.Deps{CompatArticles: feed, CORSAllowedOrigins: []string{"https://explorer.getbze.com"}})
+	e := server.New(server.Deps{CompatArticles: feed})
 	rec := corsRequest(e, http.MethodGet, "/aggregator/api/articles/medium", "https://getbze.com")
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 }
 
 func TestCompatArticlesReadOutlivesTheCallerThatTriggeredIt(t *testing.T) {

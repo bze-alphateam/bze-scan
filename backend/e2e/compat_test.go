@@ -17,15 +17,14 @@ import (
 )
 
 // serveCompat runs the real serve wiring (no indexer) over the sync env's
-// database and fake CoinGecko, CORS configured for one origin, and returns
-// the server's base URL. with adjusts the config before serving.
-func (e *syncEnv) serveCompat(t *testing.T, corsOrigin string, with ...func(*config.Config)) string {
+// database and fake CoinGecko and returns the server's base URL. with adjusts
+// the config before serving.
+func (e *syncEnv) serveCompat(t *testing.T, with ...func(*config.Config)) string {
 	t.Helper()
 	cfg := &config.Config{
 		HTTPAddr: "127.0.0.1:0", LogLevel: "warn", LogFormat: config.LogFormatText,
 		DatabaseURL: e.url, NodeRPCURL: e.node.URL, ChainID: "beezee-1",
-		CORSAllowedOrigins: []string{corsOrigin},
-		CoinGeckoHost:      e.gecko.URL,
+		CoinGeckoHost: e.gecko.URL,
 	}
 	for _, w := range with {
 		w(cfg)
@@ -57,14 +56,14 @@ func TestCompatPricesFromCoinGecko(t *testing.T) {
 	code, out := e.syncState(t)
 	require.Equal(t, 0, code, out)
 	synced, _ := e.gecko.answered()
-	base := e.serveCompat(t, explorer)
+	base := e.serveCompat(t)
 
 	// The aggregator's shape, BZE's id first, then the registry ids CoinGecko
-	// prices by id, any origin.
+	// prices by id.
 	r := fetch(t, base+"/aggregator/api/prices", "Origin", dapp)
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	assert.Equal(t, recordedPrices+"\n", string(r.body), "getbze.com's prices")
-	assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 	calls, query := e.gecko.answered()
 	assert.Equal(t, synced+1, calls)
 	assert.Equal(t, geckoQuery, query)
@@ -74,10 +73,6 @@ func TestCompatPricesFromCoinGecko(t *testing.T) {
 	assert.Equal(t, r.body, fetch(t, base+"/aggregator/api/prices", "Origin", explorer).body)
 	calls, _ = e.gecko.answered()
 	assert.Equal(t, synced+1, calls)
-
-	// /api/v1 keeps its configured origins.
-	assert.Equal(t, explorer, fetch(t, base+"/api/v1/blocks/x", "Origin", explorer).header.Get("Access-Control-Allow-Origin"))
-	assert.Empty(t, fetch(t, base+"/api/v1/blocks/x", "Origin", dapp).header.Get("Access-Control-Allow-Origin"))
 }
 
 // Without a trade of the change market in the last 24 hours the prices job

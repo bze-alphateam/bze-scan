@@ -388,10 +388,10 @@ func TestCompatOrdersBigExponentGap(t *testing.T) {
 	}, body)
 }
 
-func TestCompatOrdersAnswerAnyOrigin(t *testing.T) {
+func TestCompatOrdersSendNoCORSHeaders(t *testing.T) {
 	e := ordersServer(t, newBookNode(), &compatClock{now: time.Unix(1000, 0)}, nil)
 	rec := corsRequest(e, http.MethodGet, "/aggregator/api/dex/orders?market_id="+usdcMarket, "https://dex.getbze.com")
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 }
 
 func TestCompatOrdersReadOutlivesTheCallerThatTriggeredIt(t *testing.T) {

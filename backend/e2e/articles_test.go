@@ -71,8 +71,7 @@ func serveArticles(t *testing.T, feedURL string) string {
 	cfg := &config.Config{
 		HTTPAddr: "127.0.0.1:0", LogLevel: "warn", LogFormat: config.LogFormatText,
 		DatabaseURL: dbURL, NodeRPCURL: fakenode.New(t).URL, ChainID: "beezee-1",
-		CORSAllowedOrigins: []string{"https://explorer.getbze.com"},
-		MediumFeedURL:      feedURL,
+		MediumFeedURL: feedURL,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	listening := make(chan net.Addr, 1)
@@ -106,7 +105,7 @@ func TestCompatArticlesFromTheMediumFeed(t *testing.T) {
 	r := fetch(t, base+"/aggregator/api/articles/medium", "Origin", "https://getbze.com")
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	assert.Equal(t, string(want), string(r.body), "the aggregator's answer")
-	assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 	reads, agents := feed.answered()
 	assert.Equal(t, 1, reads)
 	assert.Equal(t, []string{"Gofeed/1.0"}, agents)

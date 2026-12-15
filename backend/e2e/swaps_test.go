@@ -275,11 +275,11 @@ func TestCompatSwapsFromTheStoredSwaps(t *testing.T) {
 	_, err := e.db.Exec(`INSERT INTO explorer.denoms (denom, exponent, kind, updated_at)
 		VALUES ('ubze', 6, 'native', now()), ($1, 6, 'ibc', now()), ($2, 6, 'factory', now()) ON CONFLICT (denom) DO UPDATE SET exponent = 6`, swapAtom, swapHoney)
 	require.NoError(t, err)
-	base := e.serveCompat(t, "https://explorer.getbze.com")
+	base := e.serveCompat(t)
 	get := func(address string) response {
 		r := fetch(t, base+"/aggregator/api/dex/swaps?address="+address, "Origin", "https://dex.getbze.com")
 		require.Equal(t, http.StatusOK, r.status, string(r.body))
-		assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+		assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 		return r
 	}
 

@@ -46,13 +46,13 @@ func TestCompatHistoryFromTheStoredTrades(t *testing.T) {
 		SELECT height, 91, '91', $2, 'buy', 4, 1000000, $4, 'bze1other', time, height * 1000000 + 91 FROM explorer.blocks WHERE height = $3`,
 		swapMarket, swapAtom+"/ubze", swapH, swapMaker)
 	require.NoError(t, err)
-	base := e.serveCompat(t, "https://explorer.getbze.com", func(c *config.Config) {
+	base := e.serveCompat(t, func(c *config.Config) {
 		c.CoinGeckoMergedMarkets = marketmerge.Merges{swapAtom + "/ubze": swapMarket}
 	})
 	get := func(query string) []byte {
 		r := fetch(t, base+"/aggregator/api/dex/history"+query, "Origin", "https://dex.getbze.com")
 		require.Equal(t, http.StatusOK, r.status, string(r.body))
-		assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+		assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 		return r.body
 	}
 	id := func(n int64) int64 { return swapH*1_000_000 + n }
