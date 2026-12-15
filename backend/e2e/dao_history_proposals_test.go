@@ -85,11 +85,18 @@ func historyLabel(t *testing.T, it dto.DaoHistoryItem) string {
 
 func walkHistory(t *testing.T, base, query string, limit int) ([]dto.DaoHistoryItem, []string) {
 	t.Helper()
+	return walkDaoHistory(t, base, 50, query, limit)
+}
+
+// walkDaoHistory reads dao's history page by page through the cursor, limit
+// rows at a time.
+func walkDaoHistory(t *testing.T, base string, dao int, query string, limit int) ([]dto.DaoHistoryItem, []string) {
+	t.Helper()
 	var items []dto.DaoHistoryItem
 	var labels []string
 	cursor := ""
 	for range 20 {
-		u := fmt.Sprintf("%s/daos/50/history?%slimit=%d", base, query, limit)
+		u := fmt.Sprintf("%s/daos/%d/history?%slimit=%d", base, dao, query, limit)
 		if cursor != "" {
 			u += "&cursor=" + cursor
 		}
@@ -307,4 +314,128 @@ func TestDaoHistoryProposalIDCountsOnlyTheDaosOwnSettles(t *testing.T) {
 		"0 settle 611 executed":   611,
 		"0 EventDaoConfigUpdated": 611,
 	}, historyProposalIDs(t, base, 61))
+}
+
+const hEdge = hHist + 20
+
+// seedSettleEdges writes DAO 70's history around two settles the other
+// seeds leave out:
+//   - hEdge tx 0: the creation;
+//   - hEdge+1 tx 0: one message (an authz exec) settling proposal 701 twice:
+//     the run failed (seq 0), then the retry executed (seq 1) and ran one
+//     change (seq 6). The same message settles 799, a proposal indexed
+//     without its DAO (dao_id NULL);
+//   - hEdge+2 block level: proposal 702 expires, alone for DAO 70, and 798,
+//     another proposal without a DAO, settles in the same block.
+func seedSettleEdges(t *testing.T, e *syncEnv) {
+	t.Helper()
+	_, err := e.db.Exec(`INSERT INTO explorer.daos (id, address, type, name, admin) VALUES
+		(70, 'bze1edge70', 'static_list', 'Edges', $1)`, daoAdmin)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposals (id, dao_id, title, status) VALUES
+		(701, 70, 'Twice', 'executed'), (702, 70, 'Expired', 'expired'),
+		(798, NULL, 'No DAO, block', 'executed'), (799, NULL, 'No DAO, message', 'executed')`)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_proposal_settles (proposal_id, height, tx_index, msg_index, seq, tx_hash,
+			time, status, executed, execution_error, expedited_early) VALUES
+		(701, $1 + 1, 0, 0, 0, 'E1', '2026-12-03 10:01:00+00', 'execution_failed', false, 'boom', false),
+		(701, $1 + 1, 0, 0, 1, 'E1', '2026-12-03 10:01:00+00', 'executed', true, NULL, false),
+		(799, $1 + 1, 0, 0, 0, 'E1', '2026-12-03 10:01:00+00', 'executed', true, NULL, false),
+		(702, $1 + 2, -1, -1, 0, NULL, '2026-12-03 10:02:00+00', 'expired', NULL, NULL, false),
+		(798, $1 + 2, -1, -1, 0, NULL, '2026-12-03 10:02:00+00', 'executed', true, NULL, false)`, hEdge)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.dao_events (height, tx_index, msg_index, seq, dao_id, type, attrs, tx_hash, time) VALUES
+		($1, 0, 0, 0, 70, 'EventDaoCreated', '{"id":"70"}', 'E0', '2026-12-03 10:00:00+00'),
+		($1 + 1, 0, 0, 6, 70, 'EventDaoConfigUpdated', '{"id":"70"}', 'E1', '2026-12-03 10:01:00+00')`, hEdge)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`INSERT INTO explorer.messages (height, tx_index, msg_index, type_url, sender, body) VALUES
+		($1, 0, 0, '/bze.dao.MsgCreateDao', 'bze1a', '{"name":"Edges"}'),
+		($1 + 1, 0, 0, '/cosmos.authz.v1beta1.MsgExec', 'bze1a', '{"grantee":"bze1a","msgs":[]}')`, hEdge)
+	require.NoError(t, err)
+}
+
+// wantEdges is DAO 70's history with its proposals, newest first. The two
+// settles of 701 in one message keep their order by seq (the later one
+// first); the settles of the proposals without a DAO are not in it.
+var wantEdges = []string{
+	"settle 702 expired",
+	"settle 701 executed", "settle 701 execution_failed", "EventDaoConfigUpdated",
+	"EventDaoCreated",
+}
+
+// One proposal settled twice in one message: both settles are rows, the
+// later one (seq 1) above the earlier (seq 0), whatever the page size. A page
+// boundary between them does not lose or repeat one: the cursor carries the
+// settle's seq.
+func TestDaoHistoryKeepsTwoSettlesOfOneProposalInOneMessage(t *testing.T) {
+	e := newSyncEnv(t)
+	seedSettleEdges(t, e)
+	base := e.serveAPI(t)
+
+	for _, limit := range []int{1, 2, 3, 100} {
+		_, labels := walkDaoHistory(t, base, 70, "include=proposals&", limit)
+		assert.Equal(t, wantEdges, labels, "limit %d", limit)
+	}
+
+	// The boundary right between the two settles: the first page ends on
+	// seq 1, the next one starts on seq 0.
+	first := getOK[dto.List[dto.DaoHistoryItem]](t, base+"/daos/70/history?include=proposals&limit=2")
+	require.Len(t, first.Items, 2)
+	require.NotNil(t, first.NextCursor)
+	assert.JSONEq(t, `{"proposal_id":701,"status":"executed","executed":true,"execution_error":null}`,
+		string(first.Items[1].Attrs))
+	next := getOK[dto.List[dto.DaoHistoryItem]](t, base+"/daos/70/history?include=proposals&limit=2&cursor="+*first.NextCursor)
+	require.Len(t, next.Items, 2)
+	assert.JSONEq(t, `{"proposal_id":701,"status":"execution_failed","executed":false,"execution_error":"boom"}`,
+		string(next.Items[0].Attrs))
+	assert.Equal(t, "EventDaoConfigUpdated", next.Items[1].Type)
+
+	// Numbered pages give the same rows in the same order; total counts both settles.
+	var labels []string
+	for n := 1; n <= 3; n++ {
+		l := getOK[dto.PagedList[dto.DaoHistoryItem]](t,
+			fmt.Sprintf("%s/daos/70/history?include=proposals&page=%d&limit=2", base, n))
+		require.NotNil(t, l.Total)
+		assert.Equal(t, int64(5), *l.Total, "2 events + 3 settles of the DAO's own proposals")
+		for _, it := range l.Items {
+			labels = append(labels, historyLabel(t, it))
+		}
+	}
+	assert.Equal(t, wantEdges, labels)
+
+	// The rows of that message share its stored body. Two settle rows sit
+	// at the key, so the top-level proposal_id names none (it is set only
+	// for exactly one settle row there).
+	items, _ := walkDaoHistory(t, base, 70, "include=proposals&", 100)
+	require.Len(t, items, len(wantEdges))
+	for i := 1; i <= 3; i++ {
+		assert.JSONEq(t, `{"grantee":"bze1a","msgs":[]}`, string(items[i].Message), "row %d", i)
+		assert.Nil(t, items[i].ProposalID, "row %d", i)
+		assert.Equal(t, "E1", *items[i].TxHash, "row %d", i)
+	}
+}
+
+// A settle of a proposal indexed without its DAO (dao_id NULL) belongs to no
+// DAO's history: it is not a row, not in the total, and it does not count
+// when the rows at its key look for their one settle.
+func TestDaoHistoryLeavesOutSettlesOfProposalsWithoutADao(t *testing.T) {
+	e := newSyncEnv(t)
+	seedSettleEdges(t, e)
+	base := e.serveAPI(t)
+
+	r := fetch(t, base+"/daos/70/history?include=proposals&limit=100")
+	require.Equal(t, http.StatusOK, r.status, string(r.body))
+	assert.NotContains(t, string(r.body), `"proposal_id":798`)
+	assert.NotContains(t, string(r.body), `"proposal_id":799`)
+
+	items, labels := walkDaoHistory(t, base, 70, "include=proposals&", 100)
+	assert.Equal(t, wantEdges, labels)
+	// 702 expired in the block where 798 (no DAO) settled: still the one
+	// settle of DAO 70 at that key, so the row names it.
+	require.NotNil(t, items[0].ProposalID)
+	assert.Equal(t, int64(702), *items[0].ProposalID)
+
+	p := getOK[dto.PagedList[dto.DaoHistoryItem]](t, base+"/daos/70/history?include=proposals&page=1")
+	require.NotNil(t, p.Total)
+	assert.Equal(t, int64(5), *p.Total)
 }
