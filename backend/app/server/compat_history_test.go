@@ -151,7 +151,7 @@ func TestCompatHistoryOfAnOrderBookMarket(t *testing.T) {
 	assert.Equal(t, tradehistory.Filter{MarketID: histMarket}, store.filters[0])
 
 	rec := corsRequest(e, http.MethodGet, "/aggregator/api/dex/history?market_id="+histMarket, "https://dex.getbze.com")
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 	assert.Empty(t, rec.Header().Get(echo.HeaderCacheControl), "the aggregator sends none")
 }
 

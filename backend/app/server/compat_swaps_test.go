@@ -92,7 +92,7 @@ func TestCompatSwapsAnswerTheAggregatorsShape(t *testing.T) {
 	assert.Equal(t, 100, store.limit, "the aggregator's last 100")
 
 	rec = corsRequest(e, http.MethodGet, "/aggregator/api/dex/swaps?address="+swapAddr, "https://dex.getbze.com")
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 }
 
 func TestCompatSwapsWithoutSwapsAnswerAnEmptyList(t *testing.T) {

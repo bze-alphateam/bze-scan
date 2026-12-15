@@ -6,12 +6,9 @@ package server
 import (
 	"context"
 	"net"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
-	"github.com/labstack/echo/v5/middleware"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/controller"
@@ -28,15 +25,10 @@ const APIPrefix = "/api/v1"
 // CompatPrefix is the prefix of the aggregator-compatible routes: the BZE
 // aggregator API's paths under /aggregator (/aggregator/api/prices, …) with
 // its exact answers, so a caller only swaps the aggregator's host for the
-// explorer's host plus /aggregator. None of the /api/v1 conventions apply to them,
-// and they answer CORS requests from any origin, whatever
-// CORSAllowedOrigins says, because browsers call them the way they call the
-// aggregator.
+// explorer's host plus /aggregator. None of the /api/v1 conventions apply to them.
 const CompatPrefix = "/aggregator/api"
 
-// RegistryPrefix is the prefix of the asset list routes. Like the
-// aggregator-compatible routes, they answer CORS requests from any origin,
-// whatever CORSAllowedOrigins says: every dapp reads them.
+// RegistryPrefix is the prefix of the asset list routes.
 const RegistryPrefix = APIPrefix + "/registry"
 
 // Deps is what the routes read from, built by the composition root.
@@ -139,16 +131,13 @@ type Deps struct {
 	// CompatTickers serves the DEX's 24-hour tickers; nil leaves the
 	// aggregator-compatible /aggregator/api/dex/tickers out.
 	CompatTickers controller.Tickers
-	// CORSAllowedOrigins enables CORS for these origins ("*" for any); empty
-	// sends no CORS headers. The aggregator-compatible and the asset list
-	// routes ignore it.
-	CORSAllowedOrigins []string
 	// Log receives the request log; nil is the standard logger.
 	Log log.FieldLogger
 }
 
 // New wires the echo instance: global middleware, the error handler and the
-// routes. Any unknown path answers 404 with the JSON error envelope.
+// routes. Any unknown path answers 404 with the JSON error envelope. It sends
+// no CORS headers: the reverse proxy in front of it owns CORS.
 func New(deps Deps) *echo.Echo {
 	if deps.Log == nil {
 		deps.Log = log.StandardLogger()
@@ -158,20 +147,6 @@ func New(deps Deps) *echo.Echo {
 
 	e.Use(appmw.RequestID())
 	e.Use(appmw.RequestLog(deps.Log))
-	if len(deps.CORSAllowedOrigins) > 0 {
-		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-			Skipper:       isOpen,
-			AllowOrigins:  deps.CORSAllowedOrigins,
-			AllowMethods:  []string{http.MethodGet, http.MethodHead, http.MethodOptions},
-			ExposeHeaders: []string{appmw.RequestIDHeader},
-		}))
-	}
-	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		Skipper:       func(c *echo.Context) bool { return !isOpen(c) },
-		AllowOrigins:  []string{"*"},
-		AllowMethods:  []string{http.MethodGet, http.MethodHead, http.MethodOptions},
-		ExposeHeaders: []string{appmw.RequestIDHeader},
-	}))
 	e.Use(appmw.Recover())
 
 	health := controller.NewHealthController()
@@ -326,19 +301,6 @@ func New(deps Deps) *echo.Echo {
 	}
 
 	return e
-}
-
-// isOpen reports whether c's path answers CORS requests from any origin:
-// an aggregator-compatible one, under CompatPrefix, or an asset list one,
-// under RegistryPrefix.
-func isOpen(c *echo.Context) bool {
-	p := c.Request().URL.Path
-	for _, prefix := range []string{CompatPrefix, RegistryPrefix} {
-		if p == prefix || strings.HasPrefix(p, prefix+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // Run serves e on addr until ctx is cancelled, then stops accepting

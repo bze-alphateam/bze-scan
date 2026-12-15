@@ -270,32 +270,6 @@ func TestAPIRoutesLiveUnderTheVersionPrefix(t *testing.T) {
 	}
 }
 
-func TestCORSHeadersOnlyWhenConfigured(t *testing.T) {
-	request := func(e *echo.Echo, method string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, server.APIPrefix+"/blocks/x", nil)
-		req.Header.Set(echo.HeaderOrigin, "https://scan.getbze.com")
-		if method == http.MethodOptions {
-			req.Header.Set(echo.HeaderAccessControlRequestMethod, http.MethodGet)
-		}
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-		return rec
-	}
-
-	rec := request(server.New(server.Deps{}), http.MethodGet)
-	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
-
-	e := server.New(server.Deps{CORSAllowedOrigins: []string{"https://scan.getbze.com"}})
-	rec = request(e, http.MethodGet)
-	assert.Equal(t, "https://scan.getbze.com", rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "errors carry CORS headers too")
-	rec = request(e, http.MethodOptions)
-	assert.Equal(t, http.StatusNoContent, rec.Code)
-	assert.Contains(t, rec.Header().Get(echo.HeaderAccessControlAllowMethods), http.MethodGet)
-
-	e = server.New(server.Deps{CORSAllowedOrigins: []string{"*"}})
-	assert.Equal(t, "*", request(e, http.MethodGet).Header().Get(echo.HeaderAccessControlAllowOrigin))
-}
-
 // noTokens knows the native denom only.
 type noTokens struct{}
 

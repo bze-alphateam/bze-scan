@@ -37,9 +37,6 @@ const (
 type Config struct {
 	// HTTPAddr is the listen address of the HTTP API.
 	HTTPAddr string
-	// CORSAllowedOrigins are the origins the API answers CORS requests for
-	// ("*" for any). Empty sends no CORS headers at all.
-	CORSAllowedOrigins []string
 
 	// LogLevel is a logrus level name (trace, debug, info, warn, error, fatal, panic).
 	LogLevel string
@@ -201,18 +198,6 @@ func Load() (*Config, error) {
 		ChainRegistryRawURL: strings.TrimRight(envString("CHAIN_REGISTRY_RAW_URL", chainregistry.DefaultRawURL), "/"),
 		KeybaseURL:          envString("KEYBASE_URL", keybase.DefaultURL),
 		DebugAddr:           envString("DEBUG_ADDR", ""),
-	}
-
-	for _, o := range strings.Split(envString("CORS_ALLOWED_ORIGINS", ""), ",") {
-		o = strings.TrimSpace(o)
-		if o == "" {
-			continue
-		}
-		if u, err := url.Parse(o); o != "*" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "") {
-			fail("CORS_ALLOWED_ORIGINS must list * or origins like https://scan.getbze.com (got %q)", o)
-			continue
-		}
-		cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, o)
 	}
 
 	if merges, err := marketmerge.Parse(envString("COINGECKO_MERGED_MARKETS", "")); err != nil {

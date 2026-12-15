@@ -35,7 +35,7 @@ const sendHash = "E580BFA56DE28886E51DDB9BE50DD610C1C832C579CA08FCF9177B04D2F7B7
 var apiHeights = append([]int64{h316, h317, h318, h320}, txHeights...)
 
 // startAPI indexes every fixture height into a database of its own and
-// serves the real wiring over it with the indexer off and CORS open. It
+// serves the real wiring over it with the indexer off. It
 // returns the API's base URL and the indexer (for SQL).
 func startAPI(t *testing.T) (string, *indexer) {
 	t.Helper()
@@ -46,7 +46,6 @@ func startAPI(t *testing.T) (string, *indexer) {
 	cfg := &config.Config{
 		HTTPAddr: "127.0.0.1:0", LogLevel: "warn", LogFormat: config.LogFormatText,
 		DatabaseURL: ix.url, NodeRPCURL: "http://127.0.0.1:1", ChainID: "beezee-1",
-		CORSAllowedOrigins: []string{"*"},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	listening := make(chan net.Addr, 1)
@@ -82,7 +81,7 @@ func TestAPI(t *testing.T) {
 		"list items summarise":          testListItemsCarryTheFirstMessageAndGas,
 		"errors":                        testErrors,
 		"search":                        testSearchResolvesEachKind,
-		"cors":                          testCORSHeadersWhenConfigured,
+		"no cors":                       testNoCORSHeaders,
 		"partition pruning":             testListQueriesPrunePartitions,
 		"failed txs index":              testFailedTxsUseTheirIndex,
 		"tx list type filter":           testTxListFiltersByMessageType,
@@ -328,9 +327,10 @@ func testSearchResolvesEachKind(t *testing.T, base string, ix *indexer) {
 	assert.Empty(t, search("nothing"))
 }
 
-func testCORSHeadersWhenConfigured(t *testing.T, base string, _ *indexer) {
+// The backend sends no CORS headers: nginx in front of it owns CORS.
+func testNoCORSHeaders(t *testing.T, base string, _ *indexer) {
 	r := fetch(t, base+"/blocks?limit=1", "Origin", "https://example.org")
-	assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"))
 }
 
 // recordingDB remembers the last statement the repository ran.
