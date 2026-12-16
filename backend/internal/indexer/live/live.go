@@ -241,7 +241,8 @@ func heightRange(cursor int64, hasCursor bool, floor int64, hasFloor bool, notif
 // pass indexes every height between the cursor and the target, in order. It
 // returns an error only for what a reconnect may fix (the database or the
 // node unreachable, which never advances the cursor); a height that keeps
-// failing while the node answers is recorded and skipped.
+// failing while the node answers is recorded and skipped, unless it is the
+// node's tip: then the pass ends and the next one resumes at it.
 func (ix *Indexer) pass(ctx context.Context, notified int64) error {
 	st, _, err := ix.node.Status(ctx)
 	if err != nil {
@@ -279,11 +280,20 @@ func (ix *Indexer) pass(ctx context.Context, notified int64) error {
 			return ctx.Err()
 		}
 		if err := ix.indexHeight(ctx, h); err != nil {
+			if errors.Is(err, errNotReady) {
+				// Wait for the next notification: the node has not
+				// finished this height yet.
+				return nil
+			}
 			return err
 		}
 	}
 	return nil
 }
+
+// errNotReady ends a pass at a height the node has not finished yet, without
+// recording it or moving the cursor.
+var errNotReady = errors.New("height not finished by the node yet")
 
 // indexHeight indexes one height with retries. Once started, it runs on for
 // up to ShutdownGrace after ctx is cancelled so the height in flight is
@@ -327,6 +337,23 @@ func (ix *Indexer) indexHeight(ctx context.Context, h int64) error {
 			return fmt.Errorf("height %d: %w", h, lastErr)
 		}
 		log.WithError(lastErr).WithFields(log.Fields{"height": h, "attempt": attempt}).Warn("live indexer: height failed")
+	}
+	// The node's tip (or a height above it) may be stored but not finished:
+	// during a chain halt, an x/upgrade plan's say, CometBFT has saved the
+	// block while the application never finished it, so /block_results
+	// fails until the node restarts and the chain moves on. Never give up on
+	// such a height: the pass ends here and the next one, woken once the
+	// chain moves on, retries it. Only a height below the node's tip that
+	// keeps failing is recorded.
+	st, _, err := ix.node.Status(hctx)
+	if err != nil {
+		// Down after all: end the session without recording.
+		return fmt.Errorf("height %d: %w (node status: %w)", h, lastErr, err)
+	}
+	if h >= st.LatestBlockHeight {
+		log.WithError(lastErr).WithFields(log.Fields{"height": h, "node_height": st.LatestBlockHeight}).
+			Warn("live indexer: the node's tip is not finished yet (chain halted?), retrying it when the chain moves on")
+		return errNotReady
 	}
 	return ix.recordFailure(hctx, h, attempts, lastErr)
 }

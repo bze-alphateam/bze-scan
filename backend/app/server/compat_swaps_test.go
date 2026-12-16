@@ -92,7 +92,7 @@ func TestCompatSwapsAnswerTheAggregatorsShape(t *testing.T) {
 	assert.Equal(t, 100, store.limit, "the aggregator's last 100")
 
 	rec = corsRequest(e, http.MethodGet, "/aggregator/api/dex/swaps?address="+swapAddr, "https://dex.getbze.com")
-	assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
+	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin), "nginx owns CORS")
 }
 
 func TestCompatSwapsWithoutSwapsAnswerAnEmptyList(t *testing.T) {
@@ -207,4 +207,27 @@ func TestCompatSwapsAnswer100WhenSomeAreLeftOut(t *testing.T) {
 	rec = serve(t, swapServer(store, swapExponents{"ubze": 6}), http.MethodGet, "/aggregator/api/dex/swaps?address="+swapAddr)
 	assert.Equal(t, "[]\n", rec.Body.String())
 	assert.Len(t, store.before, swaphistory.MaxPages)
+}
+
+// Each swap names its transaction: a swap over two pools is two rows with the
+// same hash, a block-level swap (no transaction) names none, not even null.
+func TestCompatSwapsNameTheirTransaction(t *testing.T) {
+	const hash = "C39BF923864A722C232950D7BE5354A69813AB2B919427C2093DD3AC6757E935"
+	hop1 := swapRow(22551811000002, swapEth, "ubze", "buy", "1", "2")
+	hop1.TxHash = hash
+	hop2 := swapRow(22551811000001, swapAtom, "ubze", "sell", "1", "2")
+	hop2.TxHash = hash
+	e := swapServer(&swapStore{swaps: []swaphistory.Swap{hop1, hop2, swapRow(22551810000001, swapAtom, "ubze", "buy", "1", "2")}},
+		swapExponents{swapAtom: 6, swapEth: 6, "ubze": 6})
+	rec := serve(t, e, http.MethodGet, "/aggregator/api/dex/swaps?address="+swapAddr)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, `[{"order_id":22551811000002,"price":"2","base_volume":"0.000001","quote_volume":"0.000002",`+
+		`"executed_at":"1777391551683","order_type":"buy","maker":"","taker":"`+swapAddr+`",`+
+		`"pool_id":"`+swapEth+`_ubze","base":"`+swapEth+`","quote":"ubze","tx_hash":"`+hash+`"},`+
+		`{"order_id":22551811000001,"price":"2","base_volume":"0.000001","quote_volume":"0.000002",`+
+		`"executed_at":"1777391551683","order_type":"sell","maker":"","taker":"`+swapAddr+`",`+
+		`"pool_id":"`+swapAtom+`_ubze","base":"`+swapAtom+`","quote":"ubze","tx_hash":"`+hash+`"},`+
+		`{"order_id":22551810000001,"price":"2","base_volume":"0.000001","quote_volume":"0.000002",`+
+		`"executed_at":"1777391551683","order_type":"buy","maker":"","taker":"`+swapAddr+`",`+
+		`"pool_id":"`+swapAtom+`_ubze","base":"`+swapAtom+`","quote":"ubze"}]`+"\n", rec.Body.String())
 }

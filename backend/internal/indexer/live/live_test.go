@@ -107,8 +107,14 @@ type mockNode struct {
 	downAt    map[int64]int
 	statusOff int
 	blockErrs map[int64][]error
-	badBlocks map[int64]bool
-	calls     map[int64]int
+	// resultsErr fails every /block_results call at a height until cleared.
+	resultsErr   map[int64]error
+	resultsCalls map[int64]int
+	statusCalls  int
+	// statusFailsAt fails the n-th /status call (from 1).
+	statusFailsAt map[int]bool
+	badBlocks     map[int64]bool
+	calls         map[int64]int
 	// seen lists the commits the node answers next for a height, oldest
 	// first; the last one repeats. A height without one is canonical with
 	// three signers.
@@ -125,7 +131,7 @@ type commitAnswer struct {
 
 func newMockNode(tip int64) *mockNode {
 	return &mockNode{
-		tip: tip, blockErrs: map[int64][]error{}, badBlocks: map[int64]bool{}, calls: map[int64]int{}, downAt: map[int64]int{},
+		tip: tip, blockErrs: map[int64][]error{}, resultsErr: map[int64]error{}, resultsCalls: map[int64]int{}, statusFailsAt: map[int]bool{}, badBlocks: map[int64]bool{}, calls: map[int64]int{}, downAt: map[int64]int{},
 		seen: map[int64][]commitAnswer{}, commitCalls: map[int64]int{},
 	}
 }
@@ -172,6 +178,10 @@ func (n *mockNode) callsAt(h int64) int {
 func (n *mockNode) Status(context.Context) (*node.Status, []byte, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.statusCalls++
+	if n.statusFailsAt[n.statusCalls] {
+		return nil, nil, fmt.Errorf("status: %w: connection refused", node.ErrUnavailable)
+	}
 	if n.statusErr != nil {
 		return nil, nil, n.statusErr
 	}
@@ -202,7 +212,32 @@ func (n *mockNode) Block(_ context.Context, h int64) (*node.Block, []byte, error
 	return &node.Block{Height: h, Time: time.Unix(h, 0), Hash: hash}, rawBody("block", h), nil
 }
 
+// failResults makes /block_results at h fail with err (nil: answer again).
+func (n *mockNode) failResults(h int64, err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.resultsErr[h] = err
+}
+
+func (n *mockNode) statusCallCount() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.statusCalls
+}
+
+func (n *mockNode) resultsCallsAt(h int64) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.resultsCalls[h]
+}
+
 func (n *mockNode) BlockResults(_ context.Context, h int64) (*node.BlockResults, []byte, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.resultsCalls[h]++
+	if err := n.resultsErr[h]; err != nil {
+		return nil, nil, err
+	}
 	return &node.BlockResults{Height: h}, rawBody("block_results", h), nil
 }
 
@@ -381,6 +416,12 @@ func (s *mockStore) RecordFailure(_ context.Context, h int64, attempts int, caus
 	s.failures[h] = failure{attempts, cause}
 	s.cursor = max(s.cursor, h)
 	return nil
+}
+
+func (s *mockStore) cursorAt() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cursor
 }
 
 func (s *mockStore) writtenHeights() []int64 {
@@ -692,6 +733,105 @@ func TestUnavailableHeightOfAnAnsweringNodeIsRecorded(t *testing.T) {
 	require.True(t, ok, "the node answers /status: the height itself fails")
 	assert.Equal(t, 3, f.attempts)
 	assert.ErrorIs(t, f.err, node.ErrUnavailable)
+}
+
+// A chain halted at its tip (an x/upgrade plan): the node stores block U and
+// answers /status with U as its latest height, but /block_results at U fails
+// until the node restarts and the chain moves on. The indexer must wait at U,
+// not record it and skip it.
+func TestHaltedTipIsNotRecordedAndIndexedOnceTheChainMovesOn(t *testing.T) {
+	const u = 100
+	n := newMockNode(u)
+	n.failResults(u, &node.RPCError{Route: "block_results", Height: u, Code: -32603, Message: "Internal error",
+		Data: fmt.Sprintf("could not find results for height #%d", u)})
+	h := run(t, newMockListener(), n, &fakeClock{}, u-1, 50)
+	sub := h.listener.next(t)
+
+	// The pass on connect tries U three times; a notification at U (the
+	// sink, say) starts the next pass only once that one has ended.
+	require.Eventually(t, func() bool { return n.resultsCallsAt(u) == 3 }, 5*time.Second, time.Millisecond)
+	sub.notify(u)
+	// Each pass: its /status and the check after the three attempts.
+	require.Eventually(t, func() bool { return n.statusCallCount() == 4 }, 5*time.Second, time.Millisecond,
+		"the next pass resumes at the halted height and ends there")
+	assert.Equal(t, 6, n.resultsCallsAt(u))
+	_, failed := h.store.failure(u)
+	assert.False(t, failed, "a height the node has not finished is not a failure")
+	assert.Equal(t, int64(u-1), h.store.cursorAt(), "the cursor stays below the halted height")
+	assert.Empty(t, h.store.writtenHeights())
+
+	// The node restarts on the new binary and the chain moves on.
+	n.failResults(u, nil)
+	n.setTip(u + 1)
+	sub.notify(u + 1)
+	h.waitWritten(t, u, u+1)
+	_, failed = h.store.failure(u)
+	assert.False(t, failed)
+}
+
+// A height that keeps failing at the tip is retried once the chain has moved
+// past it, and recorded then, like any height below the tip.
+func TestFailingTipIsRecordedOnceTheChainMovesPastIt(t *testing.T) {
+	n := newMockNode(100)
+	n.failResults(100, errors.New("decode result: bad json"))
+	h := run(t, newMockListener(), n, &fakeClock{}, 99, 50)
+	sub := h.listener.next(t)
+
+	// The pass's /status and the check after the third attempt: the pass
+	// has ended at the tip.
+	require.Eventually(t, func() bool { return n.statusCallCount() == 2 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, 3, n.resultsCallsAt(100))
+	n.setTip(101)
+	sub.notify(101)
+	h.waitWritten(t, 101)
+	f, ok := h.store.failure(100)
+	require.True(t, ok)
+	assert.Equal(t, 3, f.attempts)
+	assert.Equal(t, 6, n.resultsCallsAt(100))
+}
+
+// A notification above the node's tip (the sink ahead of the node the
+// indexer reads): the heights above the tip are not recorded, and the next
+// notification indexes them once the node has them.
+func TestNotificationAboveTheNodesTipIsNotRecorded(t *testing.T) {
+	n := newMockNode(99)
+	aboveTip := fmt.Errorf("block: %w", node.ErrAboveTip)
+	n.failBlock(100, aboveTip, aboveTip, aboveTip)
+	h := run(t, newMockListener(), n, &fakeClock{}, 99, 50)
+	sub := h.listener.next(t)
+
+	sub.notify(100)
+	// The pass on connect, the notified pass and its check after the attempts.
+	require.Eventually(t, func() bool { return n.statusCallCount() == 3 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, 3, n.callsAt(100))
+	_, failed := h.store.failure(100)
+	assert.False(t, failed, "a height above the node's tip is not a failure")
+	assert.Equal(t, int64(99), h.store.cursorAt())
+	assert.Empty(t, h.store.writtenHeights())
+
+	n.setTip(101)
+	sub.notify(101)
+	h.waitWritten(t, 100, 101)
+	_, failed = h.store.failure(100)
+	assert.False(t, failed)
+}
+
+// When the /status check after the attempts at the tip fails, the node is
+// down after all: the session ends and nothing is recorded.
+func TestTipCheckFindingTheNodeDownRecordsNoFailure(t *testing.T) {
+	n := newMockNode(100)
+	n.failResults(100, errors.New("could not find results for height #100"))
+	n.statusFailsAt[2] = true // the pass's /status answers, the check does not
+	h := run(t, newMockListener(), n, &fakeClock{}, 99, 50)
+
+	h.listener.next(t)
+	h.listener.next(t) // the session ended and the indexer reconnected
+	require.Eventually(t, func() bool { return n.statusCallCount() >= 4 }, 5*time.Second, time.Millisecond,
+		"the pass after the reconnect reached its own check")
+	_, failed := h.store.failure(100)
+	assert.False(t, failed)
+	assert.Equal(t, int64(99), h.store.cursorAt())
+	assert.Equal(t, 6, n.resultsCallsAt(100), "the same height again after the reconnect")
 }
 
 func TestShutdownBetweenAttemptsRecordsNoFailure(t *testing.T) {

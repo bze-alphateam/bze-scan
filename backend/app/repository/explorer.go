@@ -70,6 +70,21 @@ type Block struct {
 	// transactions' and the block's own.
 	TransfersCount int64
 	Transactions   []BlockTx
+	// Upgrade is the upgrade planned at the block's height (the chain
+	// halted after deciding it), nil when none or when an emergency halt
+	// replaced the plan.
+	Upgrade *BlockUpgrade
+}
+
+// BlockUpgrade is the upgrade planned at a block's height, as the block
+// page names it.
+type BlockUpgrade struct {
+	Kind            string
+	Name            string
+	ProposalID      *int64
+	Reason          *string
+	ScheduledBy     *string
+	ScheduledTxHash *string
 }
 
 // BlockTx is a transaction as the block page lists it.
@@ -257,29 +272,45 @@ func (r *Explorer) Block(ctx context.Context, height int64) (*Block, error) {
 	if err != nil {
 		return nil, fmt.Errorf("block %d transactions: %w", height, err)
 	}
+	var up BlockUpgrade
+	err = r.db.QueryRow(ctx, `SELECT kind, name, proposal_id, reason, scheduled_by, scheduled_tx_hash
+		FROM explorer.upgrades WHERE height = $1 AND superseded_by_height IS NULL`, height).
+		Scan(&up.Kind, &up.Name, &up.ProposalID, &up.Reason, &up.ScheduledBy, &up.ScheduledTxHash)
+	switch {
+	case err == nil:
+		b.Upgrade = &up
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("block %d upgrade: %w", height, err)
+	}
 	return &b, nil
 }
 
 // Txs lists up to limit transactions by height and index descending, below
 // before when it is set, only the successful (or only the failed) ones when
-// success is set.
-func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, limit int) ([]TxSummary, error) {
+// success is set, and only those with a message of typeURL when it is not
+// empty (once each, however many such messages they have).
+func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, typeURL string, limit int) ([]TxSummary, error) {
 	var args []any
 	arg := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
 	where, bound := "", ""
+	var h, i string
 	if before != nil {
 		// The plain height predicate is what prunes the partitions; the row
 		// comparison alone does not.
-		h, i := arg(before.Height), arg(before.TxIndex)
+		h, i = arg(before.Height), arg(before.TxIndex)
 		where = ` AND t.height <= ` + h + ` AND (t.height, t.tx_index) < (` + h + `, ` + i + `)`
 		bound = "<= " + h
 	}
+	from := `explorer.transactions t`
+	if typeURL != "" {
+		from = txsOfType(arg(typeURL), h, i)
+	}
 	q := `SELECT t.height, t.tx_index, t.hash, t.time, t.success, t.msg_count, t.msg_types, t.fee, t.signers[1],
 		` + firstMessageCols + `
-		FROM explorer.transactions t` + firstMessageJoin(bound) + ` WHERE true` + where
+		FROM ` + from + firstMessageJoin(bound) + ` WHERE true` + where
 	// A literal, not a parameter: a generic plan cannot prove a parameter
 	// matches the partial index on failed transactions.
 	switch {
@@ -303,6 +334,28 @@ func (r *Explorer) Txs(ctx context.Context, before *TxKey, success *bool, limit 
 		finish()
 		return t, err
 	})
+}
+
+// txsOfType is the FROM clause of the transactions with a message of type
+// (a placeholder): the first such message of each (mt, read from
+// idx_messages_type newest first), joined to its transaction. Keeping only a
+// transaction's first match, instead of a DISTINCT subquery, leaves the
+// statement one level deep, so the LIMIT reaches the index scan and it stops
+// once the page is full. h and i are the cursor's placeholders, empty
+// without one: they bound the index range and keep the partition pruning of
+// messages visible in the plan.
+func txsOfType(typ, h, i string) string {
+	mtBound, dupBound := "", ""
+	if h != "" {
+		mtBound = ` AND mt.height <= ` + h + ` AND (mt.height, mt.tx_index) < (` + h + `, ` + i + `)`
+		dupBound = ` AND d.height <= ` + h
+	}
+	return `explorer.messages mt
+		JOIN explorer.transactions t ON t.height = mt.height AND t.tx_index = mt.tx_index
+		 AND mt.type_url = ` + typ + mtBound + `
+		 AND NOT EXISTS (SELECT 1 FROM explorer.messages d
+			 WHERE d.height = mt.height AND d.tx_index = mt.tx_index AND d.msg_index < mt.msg_index
+			 AND d.type_url = ` + typ + dupBound + `)`
 }
 
 // Tx returns the transaction with hash (upper-case hex) and its messages in
@@ -615,10 +668,12 @@ func (r *Explorer) HallOfFame(ctx context.Context) (*HallOfFame, error) {
 	// An upgrade is decided once its recovery is computed, or once the
 	// commits read reach a block HallOfFameMaxSecondsBack after the halt:
 	// whoever comes back later is too late anyway.
+	// Governance upgrades only: an emergency halt is no planned upgrade the
+	// validators could prepare for.
 	err := r.db.QueryRow(ctx, `SELECT u.height, u.name FROM explorer.upgrades u
-		WHERE u.computed_at IS NOT NULL
+		WHERE u.kind = 'governance' AND (u.computed_at IS NOT NULL
 		   OR (u.halt_time IS NOT NULL AND EXISTS (SELECT 1 FROM explorer.blocks b
-		       WHERE b.height = u.window_end_height AND b.time >= u.halt_time + make_interval(secs => $1)))
+		       WHERE b.height = u.window_end_height AND b.time >= u.halt_time + make_interval(secs => $1))))
 		ORDER BY u.height DESC LIMIT 1`, HallOfFameMaxSecondsBack).Scan(&up.Height, &up.Name)
 	switch {
 	case err == nil:

@@ -32,6 +32,8 @@ type Swap struct {
 	BaseAmount  string
 	QuoteAmount string
 	Creator     string
+	// TxHash is the swap's transaction, empty for a block-level swap.
+	TxHash string
 }
 
 // Store reads the stored swaps; PGStore implements it.

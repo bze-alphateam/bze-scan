@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { appIconsIn, renderWithProviders } from "@/test/render";
+import { appIconsIn, fakeApi, renderWithProviders } from "@/test/render";
 
 import { Header } from "./header";
 
@@ -24,9 +24,18 @@ describe("Header", () => {
     const names = within(nav)
       .getAllByRole("link", { hidden: true })
       .map((a) => a.textContent);
-    expect(names).toEqual(["Blocks", "Transactions", "Validators", "Tokens", "Proposals", "Parameters"]);
+    expect(names).toEqual(["Blocks", "Transactions", "Validators", "Tokens", "Cross-chain", "Proposals", "DAOs", "Parameters"]);
     expect(within(nav).getByText("Blocks")).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByText("Tokens")).not.toHaveAttribute("aria-current");
+  });
+
+  it("hides the DAOs entry once the API says the chain has none yet", async () => {
+    renderWithProviders(<Header />, {
+      api: fakeApi({ daos: () => Promise.resolve({ items: [], next_cursor: null, supported: false }) }),
+    });
+    const nav = screen.getByLabelText("Explorer");
+    await waitFor(() => expect(within(nav).queryByText("DAOs", { ignore: "" })).toBeNull());
+    expect(within(nav).getByText("Proposals")).toBeInTheDocument();
   });
 
   it("submits a search to /search?q=", async () => {
@@ -52,13 +61,14 @@ describe("Header", () => {
     const drawer = await screen.findByRole("dialog");
     expect(within(drawer).getByRole("link", { name: "Validators" })).toHaveAttribute("href", "/validators");
     expect(within(drawer).getByRole("link", { name: "DEX" })).toHaveAttribute("href", "https://dex.getbze.com");
+    expect(within(drawer).getByRole("link", { name: "DAO" })).toHaveAttribute("href", "https://dao.getbze.com");
     expect(within(drawer).getByRole("link", { name: "Docs" })).toHaveAttribute("href", "https://docs.getbze.com");
     // The Apps links leave the explorer in a new tab; the nav stays in this one.
     expect(within(drawer).getByRole("link", { name: "DEX" })).toHaveAttribute("target", "_blank");
     expect(within(drawer).getByRole("link", { name: "Docs" })).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(drawer).getByRole("link", { name: "Validators" })).not.toHaveAttribute("target");
     // One icon per app link, and none on the explorer's own sections.
-    expect(appIconsIn(drawer)).toEqual(["website", "staking", "dex", "burner", "factory", "communities", "docs"]);
+    expect(appIconsIn(drawer)).toEqual(["website", "staking", "dex", "burner", "factory", "communities", "dao", "docs"]);
     expect(appIconsIn(within(drawer).getByRole("link", { name: "DEX" }))).toEqual(["dex"]);
 
     // jsdom cannot navigate; keep the click, drop the page load.

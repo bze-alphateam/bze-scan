@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { isNotFound } from "./client";
+import { ApiError, isNotFound } from "./client";
 import { immutable, live, reference, slow, status, TX_PENDING_POLL_MS, TX_PENDING_WINDOW_MS } from "./policy";
 import { useApi } from "./provider";
 import type { ExplorerApi } from "./client";
@@ -11,6 +11,10 @@ import type {
   ActivityCategory,
   BlockListParams,
   BlockTransfer,
+  DaoProposal,
+  DaoProposalStatus,
+  DaoType,
+  DaoVoteOption,
   HallOfFame,
   Page,
   PageParams,
@@ -57,6 +61,8 @@ export const queryKeys = {
   denoms: () => ["tokens", "all-pages"] as const,
   allTokens: () => ["tokens", "all-pages", "live"] as const,
   token: (denom: string) => ["token", denom] as const,
+  ibcChannels: () => ["ibc-channels"] as const,
+  rateLimits: () => ["rate-limits"] as const,
   tokenEventsAfter: (denom: string, cursor: string) => ["token-events", denom, cursor] as const,
   tokenHolders: (denom: string) => ["token-holders", denom] as const,
   tokenTransfers: (denom: string) => ["token-transfers", denom] as const,
@@ -68,10 +74,20 @@ export const queryKeys = {
   proposalNonVoters: (id: number) => ["proposal-non-voters", id] as const,
   upgrade: (height: number) => ["upgrade", height] as const,
   liveHalt: () => ["upgrade", "live"] as const,
+  daos: (type: DaoType | null) => ["daos", type] as const,
+  daosSupport: () => ["daos", "support"] as const,
+  daosByAdmin: (admin: string) => ["daos", "admin", admin] as const,
+  dao: (id: number) => ["dao", id] as const,
+  daoHistory: (id: number) => ["dao-history", id] as const,
+  daoProposals: (daoId: number, status: DaoProposalStatus | null) => ["dao-proposals", daoId, status] as const,
+  daoProposal: (id: number) => ["dao-proposal", id] as const,
+  daoProposalVotes: (id: number, option: DaoVoteOption | null) => ["dao-proposal-votes", id, option] as const,
   search: (q: string) => ["search", q] as const,
   stats: () => ["stats"] as const,
   params: () => ["params"] as const,
   haltedDenoms: () => ["halted-denoms"] as const,
+  emergency: () => ["emergency"] as const,
+  emergencyActions: () => ["emergency-actions"] as const,
   modules: () => ["modules"] as const,
   rawBlock: (height: number) => ["raw", "block", height] as const,
   rawBlockResults: (height: number) => ["raw", "block_results", height] as const,
@@ -502,6 +518,120 @@ export function useTokenTransfers(denom: string) {
   });
 }
 
+/**
+ * An infinite list's policy: only the first page is live. Once an older page is
+ * loaded the list stops polling, so the older pages (which never change) are not
+ * fetched again every few seconds; a refocus or remount still refreshes it.
+ */
+const firstPageLive = {
+  ...live,
+  refetchInterval: (q: { state: { data: { pages: unknown[] } | undefined } }) => ((q.state.data?.pages.length ?? 1) > 1 ? false : live.refetchInterval),
+} as const;
+
+/** The DAOs, newest first, of one type (every type for null): 20 a page, the first page polled. */
+export function useDaos(type: DaoType | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: queryKeys.daos(type),
+    queryFn: ({ pageParam, signal }) => api.daos({ ...pageParam, type: type ?? undefined }, signal),
+    initialPageParam: firstPage(20),
+    getNextPageParam: nextPage(20),
+    ...firstPageLive,
+  });
+}
+
+/** The first page of the DAOs: `supported` says whether the chain runs them (the nav entry hides when it does not). */
+export function useDaosSupport() {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.daosSupport(),
+    queryFn: ({ signal }) => api.daos({ limit: 1 }, signal),
+    ...reference,
+    select: (list) => list.supported,
+  });
+}
+
+/** The DAOs an address runs (an account page's "Admin of" list), every page followed. The mock API ignores the filter, so the rows are checked again. */
+export function useDaosByAdmin(admin: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.daosByAdmin(admin),
+    queryFn: ({ signal }) => allPages((cursor) => api.daos({ admin, cursor, limit: 100 }, signal)),
+    ...slow,
+    select: (items) => items.filter((d) => d.admin === admin),
+  });
+}
+
+/** A DAO: polled, its treasury and rules are live chain state. */
+export function useDao(id: number) {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.dao(id), queryFn: ({ signal }) => api.dao(id, signal), ...live });
+}
+
+/** A DAO's changes, newest first: 20 a page. */
+export function useDaoHistory(id: number) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: queryKeys.daoHistory(id),
+    queryFn: ({ pageParam, signal }) => api.daoHistory(id, pageParam, signal),
+    initialPageParam: firstPage(20),
+    getNextPageParam: nextPage(20),
+    ...firstPageLive,
+  });
+}
+
+/** A DAO's proposals, newest first, of one status (every status for null): 20 a page, the first page polled. */
+export function useDaoProposals(daoId: number, status: DaoProposalStatus | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: queryKeys.daoProposals(daoId, status),
+    queryFn: ({ pageParam, signal }) => api.daoProposals(daoId, { ...pageParam, status: status ?? undefined }, signal),
+    initialPageParam: firstPage(20),
+    getNextPageParam: nextPage(20),
+    ...firstPageLive,
+  });
+}
+
+/** The state of a DAO proposal query the polling decision reads. */
+interface DaoProposalQuery {
+  state: { data: DaoProposal | undefined; error: unknown };
+}
+
+/**
+ * A DAO proposal moves while it is voting, or failed to execute (it may be
+ * retried until its deadline). Once settled for good, a placeholder row (no
+ * status: not open) or a 4xx answer (not found) it never changes: no polling.
+ */
+const daoProposalPolls = (q: DaoProposalQuery): boolean => {
+  if (q.state.error instanceof ApiError && q.state.error.isClientError) return false;
+  const p = q.state.data;
+  return p == null || p.status === "voting" || p.status === "execution_failed";
+};
+
+/** A DAO proposal: polled while voting (or retryable), fetched once after it ended for good. */
+export function useDaoProposal(id: number) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.daoProposal(id),
+    queryFn: ({ signal }) => api.daoProposal(id, signal),
+    ...live,
+    refetchInterval: (q) => (daoProposalPolls(q) ? live.refetchInterval : false),
+    staleTime: (q) => (daoProposalPolls(q) ? live.staleTime : Infinity),
+  });
+}
+
+/** The votes of a DAO proposal, heaviest first, of one option (every vote for null): 25 a page; live only while `open`. */
+export function useDaoProposalVotes(id: number, option: DaoVoteOption | null, open: boolean) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: queryKeys.daoProposalVotes(id, option),
+    queryFn: ({ pageParam, signal }) => api.daoProposalVotes(id, { ...pageParam, option: option ?? undefined }, signal),
+    initialPageParam: firstPage(25),
+    getNextPageParam: nextPage(25),
+    ...(open ? firstPageLive : immutable),
+  });
+}
+
 /** Every page of a list route, pages of 100 followed to the last. */
 async function allPages<T>(read: (cursor: string | undefined) => Promise<Page<T>>): Promise<T[]> {
   const items: T[] = [];
@@ -726,5 +856,39 @@ export function useLiveHalt() {
     ...slow,
     refetchInterval: (q) => (halted(q.state.data) ? live.refetchInterval : slow.refetchInterval),
     staleTime: (q) => (halted(q.state.data) ? live.staleTime : slow.staleTime),
+  });
+}
+
+/** Every IBC channel with its counterparty and client status. */
+export function useIbcChannels() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.ibcChannels(), queryFn: ({ signal }) => api.ibcChannels(signal), ...live });
+}
+
+/** Every IBC rate limit with its usage in the current window (one answer: there are few). */
+export function useRateLimits() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.rateLimits(), queryFn: ({ signal }) => api.rateLimits(signal), ...live });
+}
+
+/** The emergency switches in force: polled with the `status` policy (60 s). */
+export function useEmergency() {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.emergency(),
+    queryFn: ({ signal }) => api.emergency(signal),
+    ...status,
+  });
+}
+
+/** The emergency actions and their undos, newest first: 20 a page. */
+export function useEmergencyActions() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: queryKeys.emergencyActions(),
+    queryFn: ({ pageParam, signal }) => api.emergencyActions(pageParam, signal),
+    initialPageParam: firstPage(20),
+    getNextPageParam: nextPage(20),
+    ...reference,
   });
 }

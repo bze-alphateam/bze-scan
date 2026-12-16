@@ -11,13 +11,16 @@ export const navLinks: NavLink[] = [
   { label: "Transactions", href: "/txs" },
   { label: "Validators", href: "/validators" },
   { label: "Tokens", href: "/tokens" },
+  { label: "Cross-chain", href: "/ibc" },
   { label: "Proposals", href: "/proposals" },
+  { label: "DAOs", href: "/daos" },
   { label: "Parameters", href: "/parameters" },
 ];
 
 export const externalLinks = {
   website: "https://getbze.com",
   ...env.apps,
+  dao: env.daoApp,
   docs: "https://docs.getbze.com",
   pingPub: env.pingPubUrl,
 };
@@ -31,7 +34,7 @@ export function stakeHref(operator: string): string {
   return `${externalLinks.staking}/?stake=${encodeURIComponent(operator)}`;
 }
 
-export type AppKey = keyof typeof env.apps;
+export type AppKey = keyof typeof env.apps | "dao";
 
 /** An app icon for a light and a dark background ("on-dark"). */
 export interface IconPair {
@@ -67,6 +70,7 @@ export const appIdentity: Record<AppKey, AppIdentity> = {
   burner: identity("burner", "#C24A00", "#FF8A1F"),
   factory: identity("factory", "#9A6A00", "#FFC933"),
   communities: identity("communities", "#1A7A43", "#3DD07A"),
+  dao: identity("dao", "#4F48D0", "#8F8CFF"),
 };
 
 /** The mark in front of an app link: an app's icon, the BZE round logo or the docs book. */
@@ -84,6 +88,7 @@ export const appLinks: AppLink[] = [
   { label: "Burner", href: externalLinks.burner, icon: "burner" },
   { label: "Factory", href: externalLinks.factory, icon: "factory" },
   { label: "Communities", href: externalLinks.communities, icon: "communities" },
+  { label: "DAO", href: externalLinks.dao, icon: "dao" },
   { label: "Docs", href: externalLinks.docs, icon: "docs" },
 ];
 
@@ -129,3 +134,13 @@ export function burnerHomeHref(): string {
 export function pingPubProposal(id: number): string {
   return `${env.pingPubUrl}/gov/${id}`;
 }
+
+/** The DAO app of the same network (new tab): the explorer is read-only, so creating and voting happen there. */
+const DAO_APP_URL = env.daoApp;
+
+export const daoAppLinks = {
+  home: DAO_APP_URL,
+  create: `${DAO_APP_URL}/create`,
+  dao: (id: number) => `${DAO_APP_URL}/dao/${id}`,
+  proposal: (id: number) => `${DAO_APP_URL}/proposal/${id}`,
+};

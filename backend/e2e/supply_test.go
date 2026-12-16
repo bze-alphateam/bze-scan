@@ -27,7 +27,7 @@ func TestCompatSupply(t *testing.T) {
 		assert.Equal(t, status, r.status, path)
 		assert.Equal(t, body, string(r.body), path)
 		assert.Equal(t, "text/plain; charset=UTF-8", r.header.Get("Content-Type"), path)
-		assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"), path)
+		assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), path)
 	}
 
 	text("/aggregator/api/supply/total", http.StatusOK, "281824500.44")

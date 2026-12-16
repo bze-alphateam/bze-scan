@@ -81,23 +81,65 @@ func TestTxsBindsCursorAndStatus(t *testing.T) {
 	r := repository.NewExplorer(db)
 	failed := false
 
-	_, err := r.Txs(context.Background(), &repository.TxKey{Height: 24999004, TxIndex: 2}, &failed, 11)
+	_, err := r.Txs(context.Background(), &repository.TxKey{Height: 24999004, TxIndex: 2}, &failed, "", 11)
 	assert.ErrorIs(t, err, errDB)
 	assert.Contains(t, db.sql[0], "t.height <= $1 AND (t.height, t.tx_index) < ($1, $2) AND NOT t.success")
 	assert.Contains(t, db.sql[0], "ORDER BY t.height DESC, t.tx_index DESC LIMIT $3")
 	assert.Equal(t, []any{int64(24999004), int64(2), 11}, db.args[0])
 
-	_, err = r.Txs(context.Background(), nil, nil, 5)
+	_, err = r.Txs(context.Background(), nil, nil, "", 5)
 	assert.ErrorIs(t, err, errDB)
 	assert.NotContains(t, db.sql[1], "$2")
 	assert.Contains(t, db.sql[1], "WHERE true ORDER BY")
 	assert.Equal(t, []any{5}, db.args[1])
 
 	succeeded := true
-	_, err = r.Txs(context.Background(), nil, &succeeded, 5)
+	_, err = r.Txs(context.Background(), nil, &succeeded, "", 5)
 	assert.ErrorIs(t, err, errDB)
 	assert.Contains(t, db.sql[2], "WHERE true AND t.success ORDER BY")
 	assert.Equal(t, []any{5}, db.args[2])
+}
+
+func TestTxsWithoutATypeKeepTheTransactionsScan(t *testing.T) {
+	db := &fakeDB{queryErr: errDB}
+	_, err := repository.NewExplorer(db).Txs(context.Background(), nil, nil, "", 5)
+	assert.ErrorIs(t, err, errDB)
+	assert.Contains(t, db.sql[0], "FROM explorer.transactions t LEFT JOIN LATERAL")
+	assert.NotContains(t, db.sql[0], "mt.")
+	assert.NotContains(t, db.sql[0], "type_url =")
+}
+
+func TestTxsOfATypeWalkTheMessagesTypeIndex(t *testing.T) {
+	db := &fakeDB{queryErr: errDB}
+	r := repository.NewExplorer(db)
+	ctx := context.Background()
+	failed := false
+	const typ = "/bze.rewards.MsgExitStaking"
+
+	_, err := r.Txs(ctx, &repository.TxKey{Height: 24999004, TxIndex: 2}, &failed, typ, 11)
+	assert.ErrorIs(t, err, errDB)
+	q := db.sql[0]
+	assert.Equal(t, []any{int64(24999004), int64(2), typ, 11}, db.args[0])
+	// Driven by the type's messages, joined to their transactions.
+	assert.Contains(t, q, "FROM explorer.messages mt")
+	assert.Contains(t, q, "JOIN explorer.transactions t ON t.height = mt.height AND t.tx_index = mt.tx_index")
+	assert.Contains(t, q, "mt.type_url = $3 AND mt.height <= $1 AND (mt.height, mt.tx_index) < ($1, $2)")
+	// Once per transaction: only its first message of the type is kept.
+	assert.Contains(t, q, "d.msg_index < mt.msg_index")
+	assert.Contains(t, q, "d.type_url = $3 AND d.height <= $1")
+	// The existing bounds, filter, order and first message stay.
+	assert.Contains(t, q, "t.height <= $1 AND (t.height, t.tx_index) < ($1, $2) AND NOT t.success")
+	assert.Contains(t, q, "m.msg_index = 0 AND m.height <= $1) fm ON true")
+	assert.Contains(t, q, "ORDER BY t.height DESC, t.tx_index DESC LIMIT $4")
+
+	_, err = r.Txs(ctx, nil, nil, typ, 5)
+	assert.ErrorIs(t, err, errDB)
+	q = db.sql[1]
+	assert.Equal(t, []any{typ, 5}, db.args[1])
+	assert.Contains(t, q, "mt.type_url = $1\n")
+	assert.Contains(t, q, "d.type_url = $1)")
+	assert.NotContains(t, q, "mt.height <=")
+	assert.Contains(t, q, "WHERE true ORDER BY t.height DESC, t.tx_index DESC LIMIT $2")
 }
 
 func TestTxListsJoinTheFirstMessageWithinTheHeightBound(t *testing.T) {
@@ -105,11 +147,11 @@ func TestTxListsJoinTheFirstMessageWithinTheHeightBound(t *testing.T) {
 	r := repository.NewExplorer(db)
 	ctx := context.Background()
 
-	_, err := r.Txs(ctx, &repository.TxKey{Height: 24999004, TxIndex: 2}, nil, 11)
+	_, err := r.Txs(ctx, &repository.TxKey{Height: 24999004, TxIndex: 2}, nil, "", 11)
 	assert.ErrorIs(t, err, errDB)
 	assert.Contains(t, db.sql[0], "m.height = t.height AND m.tx_index = t.tx_index AND m.msg_index = 0 AND m.height <= $1")
 
-	_, err = r.Txs(ctx, nil, nil, 5)
+	_, err = r.Txs(ctx, nil, nil, "", 5)
 	assert.ErrorIs(t, err, errDB)
 	assert.Contains(t, db.sql[1], "m.msg_index = 0) fm ON true", "no bound without a cursor")
 

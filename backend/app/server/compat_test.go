@@ -53,14 +53,14 @@ type registryIDs []string
 
 func (r registryIDs) CoinGeckoIDs(context.Context) ([]string, error) { return r, nil }
 
-func compatServer(t *testing.T, doer *geckoDoer, clock *compatClock, cors ...string) *echo.Echo {
+func compatServer(t *testing.T, doer *geckoDoer, clock *compatClock) *echo.Echo {
 	t.Helper()
 	lg, _ := logtest.NewNullLogger()
 	feed := coingecko.NewFeed(coingecko.FeedDeps{
 		Source: coingecko.New(doer, "https://gecko.test/"), Log: lg, Clock: clock,
 		IDs: registryIDs{"osmosis", "cosmos"}, Spawn: func(run func()) { run() },
 	})
-	return server.New(server.Deps{CompatPrices: feed, CORSAllowedOrigins: cors})
+	return server.New(server.Deps{CompatPrices: feed})
 }
 
 func TestCompatPricesAnswerTheAggregatorsShapeBZEFirst(t *testing.T) {
@@ -135,45 +135,36 @@ func corsRequest(e *echo.Echo, method, path, origin string) *httptest.ResponseRe
 	return rec
 }
 
-func TestCompatRoutesAllowAnyOriginWhateverTheConfiguredOnes(t *testing.T) {
-	const other = "https://app.getbze.com"
-	for name, cors := range map[string][]string{
-		"none":       nil,
-		"one origin": {"https://explorer.getbze.com"},
-		"any":        {"*"},
-	} {
-		e := compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)}, cors...)
-		rec := corsRequest(e, http.MethodGet, "/aggregator/api/prices", other)
-		assert.Equal(t, http.StatusOK, rec.Code, name)
-		assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin), name)
+// The backend sends no CORS headers on any route, preflights included:
+// nginx in front of it owns CORS, and a second Access-Control-Allow-Origin
+// would make browsers reject the answer.
+func TestNoRouteSendsCORSHeaders(t *testing.T) {
+	const origin = "https://dex.getbze.com"
+	e := compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)})
+	rec := corsRequest(e, http.MethodGet, server.CompatPrefix+"/prices", origin)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assertNoCORS(t, rec, "compat GET")
 
-		rec = corsRequest(e, http.MethodOptions, "/aggregator/api/prices", other)
-		assert.Equal(t, http.StatusNoContent, rec.Code, name)
-		assert.Equal(t, "*", rec.Header().Get(echo.HeaderAccessControlAllowOrigin), name)
-		assert.Contains(t, rec.Header().Get(echo.HeaderAccessControlAllowMethods), http.MethodGet, name)
+	for _, path := range []string{server.CompatPrefix + "/prices", server.APIPrefix + "/blocks/x", server.RegistryPrefix + "/assets", "/health"} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			assertNoCORS(t, corsRequest(e, method, path, origin), method+" "+path)
+		}
 	}
 }
 
-func TestV1CORSIsUnchangedByTheCompatRoutes(t *testing.T) {
-	const allowed, other = "https://explorer.getbze.com", "https://app.getbze.com"
-	e := compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)}, allowed)
-	for _, path := range []string{server.APIPrefix + "/blocks/x", server.APIPrefix, "/health"} {
-		assert.Equal(t, allowed, corsRequest(e, http.MethodGet, path, allowed).Header().Get(echo.HeaderAccessControlAllowOrigin), path)
-		assert.Empty(t, corsRequest(e, http.MethodGet, path, other).Header().Get(echo.HeaderAccessControlAllowOrigin), path)
+// assertNoCORS fails when rec carries any Access-Control-* header.
+func assertNoCORS(t *testing.T, rec *httptest.ResponseRecorder, msg string) {
+	t.Helper()
+	for name := range rec.Header() {
+		assert.NotContains(t, strings.ToLower(name), "access-control-", "%s: %s", msg, name)
 	}
-
-	// Without configured origins /api/v1 sends no CORS headers at all.
-	e = compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)})
-	assert.Empty(t, corsRequest(e, http.MethodGet, server.APIPrefix+"/blocks/x", other).Header().Get(echo.HeaderAccessControlAllowOrigin))
-	assert.Equal(t, "*", corsRequest(e, http.MethodGet, "/aggregator/api/prices", other).Header().Get(echo.HeaderAccessControlAllowOrigin))
 }
 
 func TestCompatRoutesLiveOnlyUnderTheAggregatorPrefix(t *testing.T) {
-	e := compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)}, "https://explorer.getbze.com")
+	e := compatServer(t, &geckoDoer{body: recordedGecko}, &compatClock{now: time.Unix(1000, 0)})
 	assert.Equal(t, http.StatusOK, serve(t, e, http.MethodGet, server.CompatPrefix+"/prices").Code)
 
 	// The aggregator's own path is not served: callers add /aggregator to the host.
 	rec := corsRequest(e, http.MethodGet, "/api/prices", "https://app.getbze.com")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Empty(t, rec.Header().Get(echo.HeaderAccessControlAllowOrigin))
 }

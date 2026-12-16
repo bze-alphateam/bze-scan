@@ -9,12 +9,14 @@ import (
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	daotypes "github.com/bze-alphateam/bze/x/dao/types"
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/grpcclient"
@@ -167,4 +169,30 @@ func TestGRPCOverridesAndStop(t *testing.T) {
 	_, err = staking.Validators(ctx, &stakingtypes.QueryValidatorsRequest{})
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	g.Stop()
+}
+
+// The hand-written DAO proposal fixtures parse and are keyed by the DAO id
+// (the statuses filter is a repeated field: no key) and the proposal id.
+func TestGRPCServesDaoProposals(t *testing.T) {
+	g := fakenode.NewGRPC(t)
+	dao := daotypes.NewQueryClient(dial(t, g))
+	ctx := context.Background()
+
+	list, err := dao.Proposals(ctx, &daotypes.QueryProposalsRequest{DaoId: 2,
+		Statuses: []daotypes.ProposalStatus{daotypes.ProposalStatus_VOTING, daotypes.ProposalStatus_EXECUTION_FAILED}})
+	require.NoError(t, err)
+	require.Len(t, list.Proposals, 1)
+	assert.Equal(t, uint64(1), list.Proposals[0].Id)
+	empty, err := dao.Proposals(ctx, &daotypes.QueryProposalsRequest{DaoId: 1})
+	require.NoError(t, err)
+	assert.Empty(t, empty.Proposals)
+
+	p, err := dao.Proposal(ctx, &daotypes.QueryProposalRequest{Id: 1})
+	require.NoError(t, err)
+	assert.Equal(t, "Fund the hive", p.Proposal.Title)
+	assert.Equal(t, "800000", p.Proposal.Yes.String())
+	assert.Equal(t, "1250000", p.Proposal.PinnedDenominator.String())
+	assert.Equal(t, "0.400000000000000000", p.Proposal.PinnedConfig.MinQuorum.String())
+	require.Len(t, p.Proposal.Msgs, 1)
+	assert.Equal(t, "/cosmos.bank.v1beta1.MsgSend", p.Proposal.Msgs[0].TypeUrl)
 }

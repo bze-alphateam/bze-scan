@@ -7,6 +7,7 @@ import {
   formatCount,
   formatDateTime,
   formatPct,
+  formatTime,
   formatUsd,
   initials,
   ordinal,
@@ -145,6 +146,12 @@ describe("formatDate and ordinal", () => {
   it("formats a UTC date", () => {
     expect(formatDate("2026-10-27T23:59:59Z")).toBe("Oct 27, 2026");
     expect(formatDate("nope")).toBe("");
+  });
+
+  it("formats a UTC time of day, minutes only", () => {
+    expect(formatTime("2026-11-28T22:39:47.442Z")).toBe("22:39 UTC");
+    expect(formatTime("2026-11-28T03:05:59Z")).toBe("03:05 UTC");
+    expect(formatTime("nope")).toBe("");
   });
 
   it("names positions", () => {

@@ -41,8 +41,9 @@ type Activity struct {
 	// one first (explorer.reclassify_unknown() reads it); every message of
 	// the transaction for a signer.
 	MsgTypes []string `json:"msg_types"`
-	// Details are the typed events naming the address; block-level rows
-	// only.
+	// Details are the typed events naming the address: those of a block-level
+	// row, the fills of a maker row, and the OrderAmendedEvents of a create's
+	// signer row when it merged into a resting order (chain v8.3.0).
 	Details []Event `json:"details"`
 }
 
@@ -304,6 +305,7 @@ func txActivity(ents *Entities, tx *Transaction, msgs []Message, events []node.E
 		addresses[addr] = true
 	}
 	escrows := escrowAccounts(events)
+	makerFills, makerMsgs := fillsByMaker(msgs)
 
 	for _, addr := range slices.Sorted(maps.Keys(addresses)) {
 		if moduleAccounts[addr] || escrows[addr] {
@@ -334,6 +336,15 @@ func txActivity(ents *Entities, tx *Transaction, msgs []Message, events []node.E
 			if relayOnly && len(a.Deltas) == 0 {
 				continue
 			}
+			if (msgs[js[0]].TypeURL == msgDaoSettle || msgs[js[0]].TypeURL == msgDaoAdminExecute) && len(a.Deltas) > 0 {
+				// A DAO's messages run inside the wrapper: the DAO and the
+				// accounts it pays are participants whose direction the
+				// balances tell; the kind stays the wrapper's.
+				a.Category = classify.Sent
+				if hasPositive(a.Deltas) {
+					a.Category = classify.Received
+				}
+			}
 			if hasPositive(a.Deltas) {
 				switch msgs[js[0]].TypeURL {
 				case classify.MsgRecvPacket:
@@ -351,9 +362,80 @@ func txActivity(ents *Entities, tx *Transaction, msgs []Message, events []node.E
 		}
 		a.MsgTypes = distinct(a.MsgTypes)
 		a.Counterparty = counterparty(entry, msgs, involved, addr, a.IsSigner)
+		if fills := makerFills[addr]; len(fills) > 0 && !a.IsSigner && onlyIn(involved, makerMsgs[addr]) {
+			// A maker named by the taker's transaction and by no other
+			// message of it: its resting order was filled, whatever message
+			// did it.
+			a.Kind, a.Category, a.Details = classify.KindDexMakerFill, classify.DEX, fills
+			a.Counterparty = ""
+			if takers := distinctTakers(fills); len(takers) == 1 && isAccount(takers[0]) {
+				a.Counterparty = takers[0]
+			}
+		}
+		if merged := amendedBy(msgs, addr); len(merged) > 0 && a.Kind == classify.KindDexOrder {
+			// A create that merged into the owner's resting order (chain
+			// v8.3.0): the row says so.
+			a.Details = merged
+		}
 		ents.Activity = append(ents.Activity, a)
 	}
 	return nil
+}
+
+// amendedBy returns the OrderAmendedEvents of the transaction's messages
+// whose owner is addr, in event order.
+func amendedBy(msgs []Message, addr string) []Event {
+	var out []Event
+	for _, m := range msgs {
+		for _, ev := range m.Events {
+			if ev.Type == evOrderAmended && anyString(ev.Attrs["owner"]) == addr {
+				out = append(out, Event{Type: ev.Type, Attrs: ev.Attrs})
+			}
+		}
+	}
+	return out
+}
+
+// fillsByMaker groups the OrderExecutedEvents of the transaction's messages
+// (chain v8.3.0) by their maker, in event order.
+func fillsByMaker(msgs []Message) (map[string][]Event, map[string][]int) {
+	out := map[string][]Event{}
+	at := map[string][]int{}
+	for j, m := range msgs {
+		for _, ev := range m.Events {
+			if ev.Type != evOrderExecuted {
+				continue
+			}
+			if maker := anyString(ev.Attrs["maker"]); maker != "" {
+				out[maker] = append(out[maker], Event{Type: ev.Type, Attrs: ev.Attrs})
+				if !slices.Contains(at[maker], j) {
+					at[maker] = append(at[maker], j)
+				}
+			}
+		}
+	}
+	return out, at
+}
+
+// onlyIn reports whether every index of involved is in allowed.
+func onlyIn(involved, allowed []int) bool {
+	for _, j := range involved {
+		if !slices.Contains(allowed, j) {
+			return false
+		}
+	}
+	return true
+}
+
+// distinctTakers returns the takers the fills name, first seen first.
+func distinctTakers(fills []Event) []string {
+	var out []string
+	for _, f := range fills {
+		if t := anyString(f.Attrs["taker"]); t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // counterparty resolves the entry's counterparty attribute over the
@@ -450,9 +532,51 @@ func blockActivity(ents *Entities, b Block, events []node.Event) error {
 			a.Details = append(a.Details, Event{Type: e.Type, Attrs: e.Attrs})
 		}
 	}
+	blockSends(rows, &order, b, book, events)
 	sort.Strings(order)
 	for _, addr := range order {
 		ents.Activity = append(ents.Activity, *rows[addr])
 	}
 	return nil
+}
+
+// blockSends adds the rows of the block-level bank transfers sent by an
+// account (not a module account) to the addresses no classified event
+// named: the sender's (sent), and the recipient's when it is an account
+// (received). Counterparty is the other side, empty when there are
+// several.
+func blockSends(rows map[string]*Activity, order *[]string, b Block, book balances, events []node.Event) {
+	added := map[string]bool{}
+	add := func(addr, category, other string) {
+		if !isAccount(addr) || moduleAccounts[addr] {
+			return
+		}
+		a, ok := rows[addr]
+		if !ok {
+			a = &Activity{
+				Address: addr, Height: b.Height, TxIndex: BlockTxIndex, Time: b.Time,
+				Kind: classify.KindChainTransfer, Category: category, Success: true, Counterparty: other,
+				Deltas: book.of(addr), MsgTypes: []string{}, Details: []Event{},
+			}
+			rows[addr] = a
+			*order = append(*order, addr)
+			added[addr] = true
+			return
+		}
+		if added[addr] && a.Counterparty != other {
+			a.Counterparty = ""
+		}
+	}
+	for _, ev := range events {
+		if ev.Type != "transfer" {
+			continue
+		}
+		sender, _ := ev.Get("sender")
+		if !isAccount(sender) || moduleAccounts[sender] {
+			continue
+		}
+		recipient, _ := ev.Get("recipient")
+		add(sender, classify.Sent, recipient)
+		add(recipient, classify.Received, sender)
+	}
 }

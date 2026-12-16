@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +16,9 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/classify"
+	"github.com/bze-alphateam/bze-scan/backend/internal/labels"
 )
 
 // Page sizes of the list routes.
@@ -47,7 +50,7 @@ const (
 type ExplorerReader interface {
 	Blocks(ctx context.Context, before *int64, limit int) ([]repository.BlockSummary, error)
 	Block(ctx context.Context, height int64) (*repository.Block, error)
-	Txs(ctx context.Context, before *repository.TxKey, success *bool, limit int) ([]repository.TxSummary, error)
+	Txs(ctx context.Context, before *repository.TxKey, success *bool, typeURL string, limit int) ([]repository.TxSummary, error)
 	Tx(ctx context.Context, hash string) (*repository.Tx, error)
 	// Transfers returns the transfers of the transaction at (height,
 	// txIndex), or of the block itself for repository.BlockTxIndex.
@@ -98,6 +101,9 @@ type ExplorerReader interface {
 	VotesOf(ctx context.Context, account string, limit int) ([]repository.ValidatorVote, error)
 	// SearchLabels returns the labels whose name contains q, any case.
 	SearchLabels(ctx context.Context, q string, limit int) ([]repository.Label, error)
+	// DaoByAddress returns the DAO whose treasury account is address; not
+	// found is repository.ErrNotFound.
+	DaoByAddress(ctx context.Context, address string) (*repository.Dao, error)
 	// SearchValidators returns the validators whose moniker contains q, any
 	// case.
 	SearchValidators(ctx context.Context, q string, limit int) ([]repository.ValidatorMatch, error)
@@ -339,8 +345,9 @@ func (h *ExplorerController) ChainEvents(c *echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-// Txs serves GET /api/v1/txs?cursor&limit&status=success|failed:
-// transactions by height and index descending.
+// Txs serves GET /api/v1/txs?cursor&limit&status=success|failed&type:
+// transactions by height and index descending; with type (a message type
+// URL), only those with at least one top-level message of that type.
 func (h *ExplorerController) Txs(c *echo.Context) error {
 	limit, err := parseLimit(c)
 	if err != nil {
@@ -361,8 +368,12 @@ func (h *ExplorerController) Txs(c *echo.Context) error {
 	default:
 		return echo.NewHTTPError(http.StatusBadRequest, "status must be success or failed")
 	}
+	typeURL, err := parseMsgType(c)
+	if err != nil {
+		return err
+	}
 
-	rows, err := h.repo.Txs(c.Request().Context(), before, success, limit+1)
+	rows, err := h.repo.Txs(c.Request().Context(), before, success, typeURL, limit+1)
 	if err != nil {
 		return err
 	}
@@ -594,6 +605,15 @@ func (h *ExplorerController) Search(c *echo.Context) error {
 				return err
 			}
 			results = append(results, dto.SearchResult{Type: dto.ResultAccount, ID: addr, Label: addr, Indexed: &indexed})
+			// A DAO's treasury account is a DAO too.
+			dao, err := h.repo.DaoByAddress(ctx, addr)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return err
+			}
+			if err == nil {
+				results = append(results, dto.SearchResult{Type: dto.ResultDao, ID: strconv.FormatInt(dao.ID, 10),
+					Label: daoName(dao.ID, dao.Name)})
+			}
 		case validatorPrefix:
 			moniker, err := h.repo.ValidatorMoniker(ctx, addr)
 			if err != nil && !errors.Is(err, repository.ErrNotFound) {
@@ -622,18 +642,45 @@ func (h *ExplorerController) searchNames(ctx context.Context, q string) ([]dto.S
 	if err != nil {
 		return nil, err
 	}
-	labels, err := h.repo.SearchLabels(ctx, q, SearchNameMatches)
+	named, err := h.repo.SearchLabels(ctx, q, SearchNameMatches)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]dto.SearchResult, 0, len(vals)+len(labels))
+	out := make([]dto.SearchResult, 0, len(vals)+len(named))
 	for _, v := range vals {
 		out = append(out, dto.SearchResult{Type: dto.ResultValidator, ID: v.OperatorAddress, Label: v.Moniker})
 	}
-	for _, l := range labels {
+	for _, l := range named {
+		if id, ok := daoLabelID(l); ok {
+			out = append(out, dto.SearchResult{Type: dto.ResultDao, ID: id, Label: l.Name})
+			continue
+		}
 		out = append(out, dto.SearchResult{Type: dto.ResultAccount, ID: l.Address, Label: l.Name})
 	}
 	return out, nil
+}
+
+// maxMsgTypeLen bounds a message type URL query parameter.
+const maxMsgTypeLen = 256
+
+// msgTypeURL is a message type URL: a slash, then a dotted protobuf full
+// name (/cosmos.bank.v1beta1.MsgSend, /bze.rewards.MsgExitStaking).
+var msgTypeURL = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$`)
+
+// parseMsgType returns the type query parameter as the canonical type URL
+// the explorer stores (a pre-v8 BZE URL maps to its current one), or "" when
+// there is none (absent or empty, as for every other filter). A type URL no
+// message has is valid and matches nothing.
+func parseMsgType(c *echo.Context) (string, error) {
+	s := c.QueryParam("type")
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > maxMsgTypeLen || !msgTypeURL.MatchString(s) {
+		return "", echo.NewHTTPError(http.StatusBadRequest,
+			"type must be a message type URL such as /cosmos.bank.v1beta1.MsgSend")
+	}
+	return chain.CanonicalTypeURL(s), nil
 }
 
 func parseLimit(c *echo.Context) (int, error) {
@@ -715,4 +762,28 @@ func bech32Address(s string) (string, string, bool) {
 		return "", "", false
 	}
 	return hrp, strings.ToLower(s), true
+}
+
+// daoLabelRe reads the id off the label the daos set writes for a DAO's
+// treasury account: "DAO #<id>" or "DAO #<id> · <name>".
+var daoLabelRe = regexp.MustCompile(`^DAO #([0-9]+)`)
+
+// daoLabelID returns the DAO id a label of kind dao names.
+func daoLabelID(l repository.Label) (string, bool) {
+	if l.Kind != labels.KindDao {
+		return "", false
+	}
+	m := daoLabelRe.FindStringSubmatch(l.Name)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// daoName is how a DAO is shown: "DAO #<id> · <name>", as its label reads.
+func daoName(id int64, name string) string {
+	if name == "" {
+		return fmt.Sprintf("DAO #%d", id)
+	}
+	return fmt.Sprintf("DAO #%d · %s", id, name)
 }

@@ -6,12 +6,9 @@ package server
 import (
 	"context"
 	"net"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
-	"github.com/labstack/echo/v5/middleware"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/controller"
@@ -28,15 +25,10 @@ const APIPrefix = "/api/v1"
 // CompatPrefix is the prefix of the aggregator-compatible routes: the BZE
 // aggregator API's paths under /aggregator (/aggregator/api/prices, …) with
 // its exact answers, so a caller only swaps the aggregator's host for the
-// explorer's host plus /aggregator. None of the /api/v1 conventions apply to them,
-// and they answer CORS requests from any origin, whatever
-// CORSAllowedOrigins says, because browsers call them the way they call the
-// aggregator.
+// explorer's host plus /aggregator. None of the /api/v1 conventions apply to them.
 const CompatPrefix = "/aggregator/api"
 
-// RegistryPrefix is the prefix of the asset list routes. Like the
-// aggregator-compatible routes, they answer CORS requests from any origin,
-// whatever CORSAllowedOrigins says: every dapp reads them.
+// RegistryPrefix is the prefix of the asset list routes.
 const RegistryPrefix = APIPrefix + "/registry"
 
 // Deps is what the routes read from, built by the composition root.
@@ -46,6 +38,15 @@ type Deps struct {
 	// Accounts reads the account rows and labels; nil leaves
 	// /api/v1/accounts out.
 	Accounts controller.AccountReader
+	// Daos reads the DAO tables; nil leaves the /daos routes out. DaoState
+	// and DaoTreasury read the chain's DAO and the DAO's balances live; nil
+	// answers every DAO's live part unavailable.
+	Daos        controller.DaoReader
+	DaoState    controller.DaoState
+	DaoTreasury controller.DaoTreasury
+	// DaoProposals reads the DAO proposal tables; nil leaves the DAO
+	// proposal routes out.
+	DaoProposals controller.DaoProposalReader
 	// AccountState reads accounts live from the node; nil answers every
 	// account with the live part unavailable.
 	AccountState controller.AccountState
@@ -55,6 +56,13 @@ type Deps struct {
 	// Tokens reads the denoms and their history; nil leaves /api/v1/tokens
 	// and /api/v1/token out.
 	Tokens controller.TokenReader
+	// PoolPrices adds the pool price state to LP token pages; nil leaves it out.
+	PoolPrices controller.PoolPriceReader
+	// RateLimits reads the live IBC rate limits and RateLimitNames names
+	// their denoms and channels; nil RateLimits leaves
+	// /api/v1/ibc/rate-limits out and the tokens' rate_limits empty.
+	RateLimits     controller.RateLimitReader
+	RateLimitNames controller.RateLimitCatalog
 	// Prices reads the priced denoms; nil leaves /api/v1/prices out.
 	Prices controller.PriceReader
 	// Proposals reads the proposals, votes and deposits; nil leaves
@@ -80,6 +88,11 @@ type Deps struct {
 	// HaltedDenoms reads the denoms governance halted on the DEX; nil
 	// leaves /api/v1/params/halted-denoms out.
 	HaltedDenoms controller.HaltedDenomsReader
+	// Emergency reads the emergency switches live and EmergencyIndex their
+	// stored actions. Without EmergencyIndex both routes are left out; without
+	// Emergency (no gRPC address) only /api/v1/emergency is.
+	Emergency      controller.EmergencyState
+	EmergencyIndex controller.EmergencyIndex
 	// StakeFlows serves the validators' stake movements of the last 7 days
 	// from memory and ValidatorNames names their validators; nil StakeFlows
 	// leaves /api/v1/validators/stake-changes and
@@ -118,16 +131,13 @@ type Deps struct {
 	// CompatTickers serves the DEX's 24-hour tickers; nil leaves the
 	// aggregator-compatible /aggregator/api/dex/tickers out.
 	CompatTickers controller.Tickers
-	// CORSAllowedOrigins enables CORS for these origins ("*" for any); empty
-	// sends no CORS headers. The aggregator-compatible and the asset list
-	// routes ignore it.
-	CORSAllowedOrigins []string
 	// Log receives the request log; nil is the standard logger.
 	Log log.FieldLogger
 }
 
 // New wires the echo instance: global middleware, the error handler and the
-// routes. Any unknown path answers 404 with the JSON error envelope.
+// routes. Any unknown path answers 404 with the JSON error envelope. It sends
+// no CORS headers: the reverse proxy in front of it owns CORS.
 func New(deps Deps) *echo.Echo {
 	if deps.Log == nil {
 		deps.Log = log.StandardLogger()
@@ -137,20 +147,6 @@ func New(deps Deps) *echo.Echo {
 
 	e.Use(appmw.RequestID())
 	e.Use(appmw.RequestLog(deps.Log))
-	if len(deps.CORSAllowedOrigins) > 0 {
-		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-			Skipper:       isOpen,
-			AllowOrigins:  deps.CORSAllowedOrigins,
-			AllowMethods:  []string{http.MethodGet, http.MethodHead, http.MethodOptions},
-			ExposeHeaders: []string{appmw.RequestIDHeader},
-		}))
-	}
-	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		Skipper:       func(c *echo.Context) bool { return !isOpen(c) },
-		AllowOrigins:  []string{"*"},
-		AllowMethods:  []string{http.MethodGet, http.MethodHead, http.MethodOptions},
-		ExposeHeaders: []string{appmw.RequestIDHeader},
-	}))
 	e.Use(appmw.Recover())
 
 	health := controller.NewHealthController()
@@ -167,6 +163,11 @@ func New(deps Deps) *echo.Echo {
 	api.GET("/txs/:hash", explorer.Tx)
 	api.GET("/orders/:id", explorer.Order)
 	api.GET("/ibc/channels", explorer.IBCChannels)
+	var rateLimits *controller.RateLimitController
+	if deps.RateLimits != nil && deps.RateLimitNames != nil {
+		rateLimits = controller.NewRateLimitController(deps.RateLimits, deps.RateLimitNames)
+		api.GET("/ibc/rate-limits", rateLimits.RateLimits)
+	}
 	api.GET("/modules", explorer.Modules)
 	api.GET("/validators", explorer.Validators)
 	api.GET("/validators/hall-of-fame", explorer.HallOfFame)
@@ -191,8 +192,26 @@ func New(deps Deps) *echo.Echo {
 			api.GET("/accounts/:address/open-orders", accounts.OpenOrders)
 		}
 	}
+	if deps.Daos != nil {
+		daos := controller.NewDaoController(deps.Daos, deps.DaoState, deps.DaoTreasury)
+		api.GET("/daos", daos.Daos)
+		api.GET("/daos/:id", daos.Dao)
+		api.GET("/daos/:id/history", daos.DaoHistory)
+	}
+	if deps.DaoProposals != nil {
+		proposals := controller.NewDaoProposalController(deps.DaoProposals, deps.DaoState, nil)
+		api.GET("/daos/:id/proposals", proposals.DaoProposals)
+		api.GET("/dao-proposals", proposals.AllDaoProposals)
+		api.GET("/dao-votes", proposals.VoterBallots)
+		api.GET("/dao-proposals/:id", proposals.DaoProposal)
+		api.GET("/dao-proposals/:id/votes", proposals.DaoVotes)
+	}
 	if deps.Tokens != nil {
 		tokens := controller.NewTokenController(deps.Tokens)
+		tokens.Pools = deps.PoolPrices
+		if rateLimits != nil {
+			tokens.WithRateLimits(rateLimits)
+		}
 		api.GET("/tokens", tokens.Tokens)
 		api.GET("/tokens/:denom", tokens.Token)
 		api.GET("/tokens/:denom/events", tokens.TokenEvents)
@@ -226,6 +245,13 @@ func New(deps Deps) *echo.Echo {
 	}
 	if deps.HaltedDenoms != nil {
 		api.GET("/params/halted-denoms", controller.NewHaltedDenomsController(deps.HaltedDenoms).HaltedDenoms)
+	}
+	if deps.EmergencyIndex != nil {
+		emergency := controller.NewEmergencyController(deps.Emergency, deps.EmergencyIndex)
+		api.GET("/emergency/actions", emergency.Actions)
+		if deps.Emergency != nil {
+			api.GET("/emergency", emergency.State)
+		}
 	}
 	if deps.Status != nil {
 		api.GET("/status", controller.NewStatusController(deps.Status).Status)
@@ -275,19 +301,6 @@ func New(deps Deps) *echo.Echo {
 	}
 
 	return e
-}
-
-// isOpen reports whether c's path answers CORS requests from any origin:
-// an aggregator-compatible one, under CompatPrefix, or an asset list one,
-// under RegistryPrefix.
-func isOpen(c *echo.Context) bool {
-	p := c.Request().URL.Path
-	for _, prefix := range []string{CompatPrefix, RegistryPrefix} {
-		if p == prefix || strings.HasPrefix(p, prefix+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // Run serves e on addr until ctx is cancelled, then stops accepting

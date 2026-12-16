@@ -218,7 +218,7 @@ func tickersBody(t *testing.T, e *echo.Echo, query string) string {
 	t.Helper()
 	rec := corsRequest(e, http.MethodGet, "/aggregator/api/dex/tickers"+query, "https://dex.getbze.com")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 	return rec.Body.String()
 }
 

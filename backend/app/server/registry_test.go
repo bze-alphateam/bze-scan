@@ -38,12 +38,12 @@ func (s *assetTables) Load(context.Context) (*assets.Tables, error) {
 	}}, nil
 }
 
-func assetServer(t *testing.T, src assets.Source, cors ...string) (*assetHTTP, *assets.List, *logtest.Hook) {
+func assetServer(t *testing.T, src assets.Source) (*assetHTTP, *assets.List, *logtest.Hook) {
 	t.Helper()
 	lg, hook := logtest.NewNullLogger()
 	lg.SetLevel(log.DebugLevel)
 	list := assets.New(assets.Config{}, assets.Deps{Source: src, ChainID: "beezee-1", Log: lg})
-	return &assetHTTP{server.New(server.Deps{AssetList: list, CORSAllowedOrigins: cors, Log: lg})}, list, hook
+	return &assetHTTP{server.New(server.Deps{AssetList: list, Log: lg})}, list, hook
 }
 
 // assetHTTP wraps the server with request helpers.
@@ -152,22 +152,16 @@ func TestAnUnknownDenomIsLoggedAndNotFound(t *testing.T) {
 	assert.Equal(t, "req-7", logged.Data["request_id"])
 }
 
-// The asset list answers every origin, whatever CORS_ALLOWED_ORIGINS
-// says; the other /api/v1 routes keep the configured origins.
-func TestAssetListCORSIsOpen(t *testing.T) {
-	e, list, _ := assetServer(t, &assetTables{vdlName: "Vidulum"}, "https://explorer.example")
+// The asset list sends no CORS headers: nginx sets them for every dapp.
+func TestAssetListSendsNoCORSHeaders(t *testing.T) {
+	e, list, _ := assetServer(t, &assetTables{vdlName: "Vidulum"})
 	require.NoError(t, list.Rebuild(context.Background()))
 
-	rec := e.get("/api/v1/registry/assets", "Origin", "https://dex.example")
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
-	rec = e.get("/api/v1/registry/assets/ubze", "Origin", "https://dex.example")
-	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
-
-	rec = e.get("/health", "Origin", "https://dex.example")
-	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
-	rec = e.get("/api/v1/status", "Origin", "https://explorer.example")
-	assert.Equal(t, "https://explorer.example", rec.Header().Get("Access-Control-Allow-Origin"))
+	for _, path := range []string{"/api/v1/registry/assets", "/api/v1/registry/assets/ubze"} {
+		rec := e.get(path, "Origin", "https://dex.example")
+		assert.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"), path)
+	}
 }
 
 func TestNoAssetListNoRoutes(t *testing.T) {

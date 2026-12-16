@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
 import type { Metadata } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,6 +71,16 @@ describe("page metadata", () => {
     const meta = resolve(await load());
     expect(meta.openGraph).toMatchObject({ siteName: SITE_NAME, type: "website", images: [OG_IMAGE] });
     expect(meta.twitter).toMatchObject({ card: "summary_large_image", images: [OG_IMAGE] });
+  });
+
+  it("versions the share image with the file's content hash", () => {
+    // Link previews cache by URL: a replaced image must change the URL.
+    const file = readFileSync("public/images/og-image.png");
+    const hash = createHash("sha256").update(file).digest("hex").slice(0, 10);
+    expect(OG_IMAGE.url).toBe(`/images/og-image.png?v=${hash}`);
+    for (const share of [siteMetadata.openGraph, siteMetadata.twitter]) {
+      expect(share?.images).toEqual([expect.objectContaining({ url: `/images/og-image.png?v=${hash}` })]);
+    }
   });
 
   it("keeps each page's own title in its share tags", () => {

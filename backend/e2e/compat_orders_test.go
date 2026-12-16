@@ -82,7 +82,7 @@ func TestCompatOrdersFromTheNode(t *testing.T) {
 
 	merges, err := marketmerge.Parse(usdcInjMarket + "=" + usdcNMarket)
 	require.NoError(t, err)
-	base := e.serveCompat(t, "https://explorer.getbze.com", func(cfg *config.Config) {
+	base := e.serveCompat(t, func(cfg *config.Config) {
 		cfg.NodeGRPCAddr = e.grpc.Addr
 		cfg.CoinGeckoMergedMarkets = merges
 	})
@@ -94,7 +94,7 @@ func TestCompatOrdersFromTheNode(t *testing.T) {
 	r := orders("market_id=" + url.QueryEscape(usdcInjMarket))
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	assert.Equal(t, wantInj, withoutTimestamp(t, r.body))
-	assert.Equal(t, "*", r.header.Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, r.header.Get("Access-Control-Allow-Origin"), "nginx owns CORS")
 
 	// No bids: [] where the aggregator answers null, the asks the same.
 	r = orders("ticker_id=" + url.QueryEscape("ubze_ibc/6490A7EAB61059BFC1CDDEB05917DD70BDF3A611654162A1A47DB930D40D8AF4"))

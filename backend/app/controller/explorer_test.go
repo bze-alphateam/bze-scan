@@ -59,10 +59,12 @@ type fakeReader struct {
 	block    *repository.Block
 	tx       *repository.Tx
 	accounts map[string]bool
-	monikers map[string]string
-	vals     []repository.ValidatorSummary
-	fame     *repository.HallOfFame
-	err      error
+	// daosByAddress are the DAOs DaoByAddress finds, by treasury account.
+	daosByAddress map[string]*repository.Dao
+	monikers      map[string]string
+	vals          []repository.ValidatorSummary
+	fame          *repository.HallOfFame
+	err           error
 	// The validator page: one validator, its proposed blocks (newest
 	// first), events and votes.
 	validator   *repository.ValidatorDetail
@@ -77,6 +79,7 @@ type fakeReader struct {
 	gotBefore  *int64
 	gotTxKey   *repository.TxKey
 	gotSuccess *bool
+	gotTxType  string
 	gotLimit   int
 	gotHash    string
 	gotStatus  *string
@@ -194,6 +197,14 @@ func (f *fakeReader) BlockEvents(_ context.Context, _, after int64, limit int) (
 	return out, f.err
 }
 
+// DaoByAddress answers from daosByAddress; any other address is not a DAO.
+func (f *fakeReader) DaoByAddress(_ context.Context, address string) (*repository.Dao, error) {
+	if d, ok := f.daosByAddress[address]; ok {
+		return d, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
 func (f *fakeReader) SearchLabels(_ context.Context, q string, limit int) ([]repository.Label, error) {
 	f.gotSearch = append(f.gotSearch, fmt.Sprintf("labels %s %d", q, limit))
 	var out []repository.Label
@@ -242,8 +253,8 @@ func (f *fakeReader) Block(_ context.Context, height int64) (*repository.Block, 
 	return f.block, nil
 }
 
-func (f *fakeReader) Txs(_ context.Context, before *repository.TxKey, success *bool, limit int) ([]repository.TxSummary, error) {
-	f.gotTxKey, f.gotSuccess, f.gotLimit = before, success, limit
+func (f *fakeReader) Txs(_ context.Context, before *repository.TxKey, success *bool, typeURL string, limit int) ([]repository.TxSummary, error) {
+	f.gotTxKey, f.gotSuccess, f.gotTxType, f.gotLimit = before, success, typeURL, limit
 	return f.txs[:min(limit, len(f.txs))], f.err
 }
 
@@ -470,11 +481,23 @@ func TestBlockByHeight(t *testing.T) {
 			"denom": "ubze", "amount": "9", "symbol": null, "exponent": null}],
 		"transfers_count": 3,
 		"events": [{"seq": 7, "type": "bze.tradebin.OrderExecutedEvent", "attrs": {"id": "1"}}],
-		"events_next_cursor": null
+		"events_next_cursor": null, "upgrade": null
 	}`, rec.Body.String())
 	assert.Equal(t, [][2]int64{{25000894, -1}}, f.gotTransfers, "the block's own transfers")
 	assert.Equal(t, int64(-1), f.gotAfter)
 	assert.Equal(t, controller.BlockEventsInline+1, f.gotLimit)
+}
+
+// The block an emergency halt was planned at names it.
+func TestBlockOfAnEmergencyHalt(t *testing.T) {
+	reason, signer := "exploit", "bze1guardian"
+	f := &fakeReader{block: &repository.Block{BlockSummary: repository.BlockSummary{Height: 50},
+		Upgrade: &repository.BlockUpgrade{Kind: "emergency", Name: "emergency-halt-50", Reason: &reason, ScheduledBy: &signer}}}
+	rec := get(t, newAPI(f), "/blocks/50")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	body := decodeRaw(t, rec)
+	assert.JSONEq(t, `{"kind": "emergency", "name": "emergency-halt-50", "proposal_id": null, "reason": "exploit",
+		"scheduled_by": "bze1guardian", "scheduled_tx_hash": null}`, string(body["upgrade"]))
 }
 
 func TestBlockTransfersPageOwnRowsFirst(t *testing.T) {
@@ -652,6 +675,55 @@ func TestTxsFiltersByStatus(t *testing.T) {
 
 	rec = get(t, e, "/txs?status=pending")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestTxsFiltersByMessageType(t *testing.T) {
+	f := &fakeReader{txs: []repository.TxSummary{{Height: 5, TxIndex: 1, Hash: "A"}, {Height: 5, TxIndex: 0, Hash: "B"}}}
+	e := newAPI(f)
+
+	rec := get(t, e, "/txs?limit=1&type=/bze.rewards.MsgExitStaking")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/bze.rewards.MsgExitStaking", f.gotTxType)
+	assert.Equal(t, 2, f.gotLimit)
+	assert.Nil(t, f.gotSuccess)
+	page := decode[dto.List[dto.TxSummary]](t, rec)
+	require.Len(t, page.Items, 1)
+	require.NotNil(t, page.NextCursor, "the same keyset cursor as without a type")
+	assert.Equal(t, "no-store", rec.Header().Get(echo.HeaderCacheControl))
+
+	// It composes with the cursor and the status filter.
+	rec = get(t, e, "/txs?type=%2Fbze.rewards.MsgExitDenomReward&status=success&cursor="+*page.NextCursor)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/bze.rewards.MsgExitDenomReward", f.gotTxType)
+	require.NotNil(t, f.gotSuccess)
+	assert.True(t, *f.gotSuccess)
+	assert.Equal(t, &repository.TxKey{Height: 5, TxIndex: 1}, f.gotTxKey)
+
+	// Absent or empty: no type filter, as for the other filters.
+	for _, path := range []string{"/txs", "/txs?type="} {
+		f.gotTxType = "unset"
+		rec = get(t, e, path)
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Empty(t, f.gotTxType, path)
+	}
+
+	// A pre-v8 BZE type URL reads as the canonical URL the explorer stores.
+	get(t, e, "/txs?type=/bze.v1.rewards.MsgExitStaking")
+	assert.Equal(t, "/bze.rewards.MsgExitStaking", f.gotTxType)
+
+	// Well-formed but never seen: passed through, the reader finds nothing.
+	get(t, e, "/txs?type=/no.such.MsgAtAll")
+	assert.Equal(t, "/no.such.MsgAtAll", f.gotTxType)
+
+	f.gotTxType = "unset"
+	for _, typ := range []string{"bze.rewards.MsgExitStaking", "/", "/MsgSend", "/bze..MsgSend", "/bze.rewards.",
+		"/bze.rewards.Msg%20Exit", "/1bze.MsgSend", "/bze.rewards.MsgExitStaking%2F", "%2Fcosmos.bank.v1beta1.MsgSend%3B",
+		"/a." + strings.Repeat("b", 256)} {
+		rec = get(t, e, "/txs?type="+typ)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, typ)
+		assert.Equal(t, "bad_request", errorCode(t, rec), typ)
+	}
+	assert.Equal(t, "unset", f.gotTxType, "a rejected type never reaches the reader")
 }
 
 func TestTxByHash(t *testing.T) {

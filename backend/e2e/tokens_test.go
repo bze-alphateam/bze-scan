@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,12 @@ func TestServeSyncsTheDenomsAndListsTheTokens(t *testing.T) {
 		assert.Equal(t, "20983185271838", *tok.Supply)
 		assert.Equal(t, "bze13gzq40che93tgfm9kzmkpjamah5nj0j73pyhqk", *tok.Creator)
 		assert.Nil(t, tok.Admin, "renounced: the supply is fixed")
+		require.NotNil(t, tok.Mintable, "the denoms set read the settings")
+		assert.False(t, *tok.Mintable)
+		require.NotNil(t, tok.Config)
+		assert.Equal(t, "bze1f0qgels0eu96ev6a67znu70q7rquy9eragn8nw", *tok.Config.CommunityPool)
+		assert.Equal(t, "0.01", tok.Config.TransferFee, "trailing zeros trimmed")
+		assert.Equal(t, "0.5", tok.Config.GasSurcharge)
 		assert.Contains(t, tok.Markets, vdlDenom+"/ubze")
 		assert.False(t, tok.Halted, "chain v8.1.1 has no halt")
 		assert.NotEmpty(t, tok.Metadata)
@@ -416,4 +423,27 @@ func TestTokenTransfersCarryTheirMessageType(t *testing.T) {
 		{-1, 9000}: nil,
 	}, got)
 	assert.Equal(t, 12, rows, "one row per transfer, the message join adds none")
+}
+
+// A node of a network that has not upgraded to chain v8.3.0 does not have the
+// transfer Denom query: the old DenomTrace gives the same stored trace.
+func TestAnOldNodeTracesIBCDenomsWithTheOldQuery(t *testing.T) {
+	const (
+		usherpa  = "ibc/02EE50AB3A4B7540FA001B24CB75E688016F65547CABE885EA184338440080B2"
+		cw20Juno = "ibc/12C0B8B561AFCFDA3C73DEE0F7F84AA2B860D48493C27E8E81A5D14724FAB08B"
+	)
+	e := newSyncEnv(t)
+	for _, d := range []string{usherpa, cw20Juno} {
+		e.grpc.SetResponse("transfer", "Denom", strings.TrimPrefix(d, "ibc/"), nil) // Unimplemented, as on an old node
+	}
+	code, out := e.syncState(t)
+	require.Equal(t, 0, code, out)
+
+	assert.Equal(t, []string{
+		usherpa + " transfer/channel-0 factory/osmo1n6asrjy9754q8y9jsxqf557zmsv3s3xa5m9eg5/usherpa",
+		cw20Juno + " transfer/channel-0/transfer/channel-169 cw20:juno1rws84uz7969aaa7pej303udhlkt3j9ca0l3egpcae98jwak9quzq8szn2l",
+	}, queryStrings(t, e.db, `SELECT concat_ws(' ', denom, ibc_path, ibc_base_denom) FROM explorer.denoms
+		WHERE denom IN ($1, $2) ORDER BY denom`, usherpa, cw20Juno))
+	assert.Equal(t, 2, e.grpc.Requests("transfer", "DenomTrace"))
+	assert.Equal(t, 1, e.grpc.RequestsFor("transfer", "DenomTrace", strings.TrimPrefix(usherpa, "ibc/")))
 }
