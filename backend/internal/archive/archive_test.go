@@ -67,7 +67,9 @@ func TestMainnetGenerations(t *testing.T) {
 		{23_855_000, "v8.1.1", archive.FormatCurrent},
 		{25_263_599, "v8.1.1", archive.FormatCurrent},
 		{25_263_600, "v8.2.0", archive.FormatCurrent},
-		{30_000_000, "v8.2.0", archive.FormatCurrent},
+		{26_009_999, "v8.2.0", archive.FormatCurrent},
+		{26_010_000, "v8.3.0", archive.FormatCurrent},
+		{30_000_000, "v8.3.0", archive.FormatCurrent},
 	}
 	for _, c := range cases {
 		g := archive.Mainnet.At(c.height)
