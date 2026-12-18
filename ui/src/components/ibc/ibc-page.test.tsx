@@ -155,7 +155,7 @@ describe("IbcPage", () => {
       expect(screen.getAllByTestId("channel-closed-help")).toHaveLength(1);
       await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(within(cards[0]).getByTestId("channel-closed-help"));
       expect(await screen.findByText(/Only a governance vote can reopen it/)).toBeInTheDocument();
-      expect(screen.getByTestId("channel-closed-link")).toHaveAttribute("href", "/emergency");
+      expect(screen.getByTestId("channel-closed-link")).toHaveAttribute("href", "/guardian");
     });
 
     it("keeps the limits of a closed channel", async () => {

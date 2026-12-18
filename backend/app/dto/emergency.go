@@ -45,9 +45,9 @@ type EmergencyPlan struct {
 
 // Emergency is GET /api/v1/emergency: every emergency switch at Height.
 // Supported is false on a node from before chain v8.3.0 (every list is
-// then empty). Active is true when any list is non-empty, automation is
-// paused or an emergency halt is scheduled. Guardian is null when no
-// guardian is set.
+// then empty). Active is true when a channel is closed, a denom blocked, a
+// message disabled, automation paused or an emergency halt scheduled; halted
+// denoms do not count. Guardian is null when no guardian is set.
 type Emergency struct {
 	Supported        bool               `json:"supported"`
 	Height           int64              `json:"height"`

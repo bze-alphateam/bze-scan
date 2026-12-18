@@ -3,21 +3,17 @@ import { describe, expect, it } from "vitest";
 import type { Emergency } from "@/api/types";
 
 import active from "../../test/fixtures/variants/emergency-active.json";
-import { bannerParts, bannerText, guardianDao, haltCountdown, haltReached, measureCount, tokenSwitches, viaParts } from "./emergency";
+import { guardianDao, haltCountdown, haltReached, measureCount, tokenSwitches, viaParts } from "./emergency";
 
 const e = active as Emergency;
 
 describe("emergency render", () => {
-  it("counts the switches in force", () => {
-    expect(measureCount(e)).toBe(6);
-    expect(measureCount({ ...e, halted_denoms: [], plan: null })).toBe(4);
-  });
-
-  it("caps the banner at 3 parts", () => {
-    expect(bannerText(bannerParts(e))).toBe(
-      "trading halted for 2 tokens · 1 token blocked from crossing chains · 1 channel closed + 3 more",
-    );
-    expect(bannerParts(e, true)).toHaveLength(5);
+  it("counts the switches in force, never the halted tokens", () => {
+    expect(measureCount(e)).toBe(5);
+    expect(measureCount({ ...e, plan: null })).toBe(4);
+    const onlyHalted = { ...e, blocked_denoms: [], closed_channels: [], disabled_messages: [], automation_paused: false, plan: null };
+    expect(onlyHalted.halted_denoms.length).toBeGreaterThan(0);
+    expect(measureCount(onlyHalted)).toBe(0);
   });
 
   it("knows the halt was reached from the height or the live watch", () => {
