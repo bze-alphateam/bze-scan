@@ -69,7 +69,7 @@ function ClosedHelp() {
             <Popover.Body>
               <Text fontSize="sm">{"The chain's guardian (or governance) stopped transfers on this route. Only a governance vote can reopen it."}</Text>
               <Link asChild color="accent.fg" fontSize="sm" display="inline-block" mt="2" data-testid="channel-closed-link">
-                <NextLink href="/emergency">Emergency status →</NextLink>
+                <NextLink href="/guardian">Guardian →</NextLink>
               </Link>
             </Popover.Body>
           </Popover.Content>

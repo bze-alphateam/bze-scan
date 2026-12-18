@@ -59,7 +59,7 @@ describe("TokenPage", () => {
     expect(screen.queryByTestId("hops-callout")).not.toBeInTheDocument();
   });
 
-  it("warns on a token an emergency measure blocks from crossing chains", async () => {
+  it("warns on a token the guardian blocks from crossing chains", async () => {
     const emergency = {
       supported: true, height: 1, active: true, guardian: null, automation_paused: false, closed_channels: [],
       blocked_denoms: [{ denom: usdc.denom, symbol: "USDC", exponent: 6, logo_url: null }],
@@ -68,7 +68,7 @@ describe("TokenPage", () => {
     renderWithProviders(<TokenPage denom={usdc.denom} />, { api: api(usdc, { emergency: () => Promise.resolve(emergency) }) });
     const callout = await screen.findByTestId("ibc-blocked-callout");
     expect(callout).toHaveTextContent("blocked from crossing chains");
-    expect(within(callout).getByRole("link", { name: "Emergency status →" })).toHaveAttribute("href", "/emergency");
+    expect(within(callout).getByRole("link", { name: "Guardian →" })).toHaveAttribute("href", "/guardian");
   });
 
   it("shows no emergency warning when no measure touches the token", async () => {

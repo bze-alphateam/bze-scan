@@ -149,7 +149,7 @@ func TestActiveTruthTable(t *testing.T) {
 		"closed channel":     {emergency.State{ClosedChannels: []string{"channel-1"}}, true},
 		"blocked denom":      {emergency.State{BlockedDenoms: []string{"a"}}, true},
 		"disabled message":   {emergency.State{DisabledMessages: []string{"/x"}}, true},
-		"halted denom":       {emergency.State{HaltedDenoms: []string{"a"}}, true},
+		"halted denom only":  {emergency.State{HaltedDenoms: []string{"a"}}, false},
 		"emergency plan":     {emergency.State{Plan: plan("emergency-halt-9")}, true},
 		"governance upgrade": {emergency.State{Plan: plan("v8.4.0")}, false},
 	} {

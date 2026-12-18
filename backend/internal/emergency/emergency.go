@@ -109,12 +109,14 @@ type State struct {
 	Plan             *Plan
 }
 
-// Active is true when any emergency measure is in force: a non-empty list,
-// paused automation or a scheduled emergency halt. A governance upgrade plan
-// is no emergency.
+// Active is true when any safety switch is on: a closed channel, a blocked
+// denom, a disabled message, paused automation or a scheduled emergency halt.
+// Halted denoms do not count: most are delisted tokens halted for good, a
+// token's status rather than an emergency. A governance upgrade plan is no
+// emergency either.
 func (s State) Active() bool {
 	return len(s.ClosedChannels) > 0 || len(s.BlockedDenoms) > 0 || len(s.DisabledMessages) > 0 ||
-		len(s.HaltedDenoms) > 0 || s.AutomationPaused || (s.Plan != nil && s.Plan.Emergency)
+		s.AutomationPaused || (s.Plan != nil && s.Plan.Emergency)
 }
 
 // Reader reads the state live, through a short in-process cache.

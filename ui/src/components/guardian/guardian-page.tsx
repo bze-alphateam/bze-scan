@@ -40,13 +40,16 @@ import { tokenHref } from "@/render/tokens";
 
 type Tab = "status" | "history";
 
-/** The emergency status page: what is switched off or halted right now, and the history of the switches. */
-export function EmergencyPage() {
+/** The halted tokens' list on the parameters page. */
+const HALTED_LIST = "/parameters#halted";
+
+/** The guardian page: the safety switches that are on right now, and every time one was pulled or undone. */
+export function GuardianPage() {
   const [tab, setTab] = useState<Tab>("status");
   return (
     <>
-      <PageTitle title="Emergency status" intro="Whether any emergency measure is in force on BZE, what it means for you, and the switches pulled and undone." />
-      <HStack gap="2" mb="5" role="tablist" aria-label="Emergency status views">
+      <PageTitle title="Guardian" intro="The safety switches the chain's guardian can use, which of them are on right now and what that means for you, and every time one was pulled or undone." />
+      <HStack gap="2" mb="5" role="tablist" aria-label="Guardian views">
         {(["status", "history"] as const).map((t) => (
           <Button
             key={t}
@@ -72,16 +75,16 @@ function StatusTab() {
   if (emergency.isPending) return <CardSkeleton lines={4} />;
   if (emergency.isError) {
     return (
-      <StateBox tone="error" icon={<LuTriangleAlert size={20} />} title="The emergency state could not be read" data-testid="emergency-read-failed">
-        The explorer could not read the emergency switches from the chain just now. Nothing is hidden by this: try again in a minute.
+      <StateBox tone="error" icon={<LuTriangleAlert size={20} />} title="The safety switches could not be read" data-testid="emergency-read-failed">
+        The explorer could not read the safety switches from the chain just now. Nothing is hidden by this: try again in a minute.
       </StateBox>
     );
   }
   const e = emergency.data;
   if (!e.supported) {
     return (
-      <StateBox tone="info" icon={<LuCircleCheck size={20} />} title="Emergency switches arrive with chain v8.3.0" data-testid="emergency-unsupported">
-        The chain this explorer reads has no emergency switches yet. This page fills in once it runs v8.3.0.
+      <StateBox tone="info" icon={<LuCircleCheck size={20} />} title="The guardian arrives with chain v8.3.0" data-testid="emergency-unsupported">
+        The chain this explorer reads has no guardian or safety switches yet. This page fills in once it runs v8.3.0.
       </StateBox>
     );
   }
@@ -98,13 +101,13 @@ function StatusCard({ e }: { e: Emergency }) {
   const dao = guardianDao(e.guardian);
   return (
     <Callout
-      tone={e.active ? "warn" : "ok"}
-      title={e.active ? `${plural(n, "emergency measure is", "emergency measures are")} active` : "No emergency measures are active"}
+      tone={n > 0 ? "warn" : "ok"}
+      title={n > 0 ? `${plural(n, "safety switch is", "safety switches are")} on` : "No safety switch is on"}
       data-testid="emergency-status-card"
     >
       <Stack gap="1">
         <Text>
-          Emergency key:{" "}
+          Guardian:{" "}
           {e.guardian ? (
             dao ? (
               <>
@@ -170,14 +173,6 @@ function Sections({ e, avgBlockMs }: { e: Emergency; avgBlockMs: number | null }
   const halt = hasScheduledHalt(e) ? e.plan! : null;
   const sections: ReactNode[] = [];
 
-  if (e.halted_denoms.length) {
-    sections.push(
-      <Section key="halted" title="Trading halted" testId="emergency-halted">
-        <TokenLinks denoms={e.halted_denoms} />
-        <Text color="fg.muted">You cannot trade these on the DEX until governance lifts the halt.</Text>
-      </Section>,
-    );
-  } else normal.push("Trading");
   if (e.blocked_denoms.length) {
     sections.push(
       <Section key="blocked" title="Blocked from crossing chains" testId="emergency-blocked">
@@ -253,7 +248,17 @@ function Sections({ e, avgBlockMs }: { e: Emergency; avgBlockMs: number | null }
       {sections}
       {normal.length > 0 && (
         <Text color="fg.muted" fontSize="13px" data-testid="emergency-normal">
-          {e.active ? "Everything else is normal" : "Everything is normal"}: {normal.join(", ")}.
+          {sections.length > 0 ? "Everything else is normal" : "Everything is normal"}: {normal.join(", ")}.
+        </Text>
+      )}
+      {e.halted_denoms.length > 0 && (
+        <Text color="fg.muted" fontSize="13px" data-testid="emergency-halted-note">
+          {plural(e.halted_denoms.length, "token has", "tokens have")} trading halted on the DEX, most of them delisted for good. That is a token&apos;s
+          status, not a safety switch:{" "}
+          <Link asChild color="accent.fg">
+            <NextLink href={HALTED_LIST}>see the halted tokens</NextLink>
+          </Link>
+          .
         </Text>
       )}
     </Stack>
@@ -266,7 +271,7 @@ function HistoryTab() {
   if (q.isPending) return <TableSkeleton rows={6} columns={3} />;
   if (q.isError) {
     return (
-      <StateBox tone="error" icon={<LuTriangleAlert size={20} />} title="The emergency history could not be read" data-testid="emergency-history-failed">
+      <StateBox tone="error" icon={<LuTriangleAlert size={20} />} title="The guardian's history could not be read" data-testid="emergency-history-failed">
         Try again in a minute.
       </StateBox>
     );
@@ -274,7 +279,7 @@ function HistoryTab() {
   const rows = q.data.pages.flatMap((p) => p.items);
   if (rows.length === 0) {
     return (
-      <StateBox icon={<LuCircleCheck size={20} />} title="No emergency action yet" data-testid="emergency-history-empty">
+      <StateBox icon={<LuCircleCheck size={20} />} title="The guardian has not acted yet" data-testid="emergency-history-empty">
         Nothing has been switched off, halted or closed on this chain.
       </StateBox>
     );
