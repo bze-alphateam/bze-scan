@@ -75,9 +75,9 @@ test.describe("guardian page", () => {
     await noHorizontalScroll(page);
   });
 
-  test("an older node says the switches arrive with v8.3.0", async ({ page }) => {
+  test("an older node says the guardian arrives with v8.3.0", async ({ page }) => {
     await mockApi(page, { "v1/emergency": { ...active, supported: false, active: false } });
     await page.goto("/guardian");
-    await expect(page.getByTestId("emergency-unsupported")).toContainText("arrive with chain v8.3.0");
+    await expect(page.getByTestId("emergency-unsupported")).toContainText("The guardian arrives with chain v8.3.0");
   });
 });
