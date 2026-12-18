@@ -189,7 +189,7 @@ describe("ParametersPage", () => {
   it("leads from the Emergency group to the emergency status page", async () => {
     renderWithProviders(<ParametersPage group="emergency" />, { api: api() });
     await shown();
-    expect(screen.getByRole("link", { name: "See what is switched on right now →" })).toHaveAttribute("href", "/emergency");
+    expect(screen.getByRole("link", { name: "See what is switched on right now →" })).toHaveAttribute("href", "/guardian");
   });
 
   it("does not lead the other groups to it", async () => {

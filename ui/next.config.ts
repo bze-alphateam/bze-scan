@@ -15,6 +15,11 @@ const nextConfig: NextConfig = {
   compress: false,
   // A self-contained server for the image (docker/ui.Dockerfile).
   output: "standalone",
+  // The guardian page lived at /emergency until the safety switches stopped
+  // being called emergencies; old links and bookmarks still land on it.
+  async redirects() {
+    return [{ source: "/emergency", destination: "/guardian", permanent: true }];
+  },
   experimental: {
     optimizePackageImports: ["@chakra-ui/react"],
   },

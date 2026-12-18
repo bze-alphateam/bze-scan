@@ -17,12 +17,12 @@ describe("failureReason of chain v8.3.0", () => {
   });
 
   it("explains a message type the circuit breaker switched off", () => {
-    expect(fail("undefined", 1, "tx type not allowed")).toBe("This action is switched off by an emergency measure.");
+    expect(fail("undefined", 1, "tx type not allowed")).toBe("This action is switched off by a safety switch.");
   });
 
   it("explains a nested message the circuit breaker switched off (MsgExec, DAO execution)", () => {
     const log = "failed to execute message; message index: 0: circuit breaker disables execution of this message: /bze.tradebin.MsgCreateOrder";
-    expect(fail("sdk", 4, log)).toBe("This action is switched off by an emergency measure.");
+    expect(fail("sdk", 4, log)).toBe("This action is switched off by a safety switch.");
     expect(fail("dao", 1129, log)).toBe("One of the DAO's actions failed unexpectedly.");
   });
 

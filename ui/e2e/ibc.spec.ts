@@ -32,7 +32,7 @@ test.describe("cross-chain", () => {
     await expect(cards.nth(1).getByTestId("channel-state")).toContainText("Open");
     await expect(page.getByTestId("channel-closed-help")).toHaveCount(1);
     await page.getByTestId("channel-closed-help").click();
-    await expect(page.getByTestId("channel-closed-link")).toHaveAttribute("href", "/emergency");
+    await expect(page.getByTestId("channel-closed-link")).toHaveAttribute("href", "/guardian");
     await page.keyboard.press("Escape");
     await noHorizontalScroll(page);
   });

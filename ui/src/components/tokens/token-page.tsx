@@ -212,9 +212,9 @@ function Warnings({ t }: { t: Token }) {
       )}
       {ibcBlocked && (
         <Callout tone="warn" title={`${tokenSymbol(t)} is blocked from crossing chains`} data-testid="ibc-blocked-callout">
-          An emergency measure stops {tokenSymbol(t)} from being sent to or received from other chains until it is lifted.{" "}
+          The guardian stops {tokenSymbol(t)} from being sent to or received from other chains until it is lifted.{" "}
           <Link asChild color="accent.fg">
-            <NextLink href="/emergency">Emergency status →</NextLink>
+            <NextLink href="/guardian">Guardian →</NextLink>
           </Link>
         </Callout>
       )}

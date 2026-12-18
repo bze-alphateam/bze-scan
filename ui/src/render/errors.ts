@@ -54,7 +54,7 @@ const DAO: Record<number, string> = {
 // x/circuit refuses a disabled message type with a plain error (no registered code): the ante handler's
 // text for a transaction's own messages, the message router's for those run by MsgExec or a DAO.
 const CIRCUIT_LOG = /tx type not allowed|circuit breaker disables execution of this message/;
-const CIRCUIT_WORDS = "This action is switched off by an emergency measure.";
+const CIRCUIT_WORDS = "This action is switched off by a safety switch.";
 
 function moduleWords(tx: FailedTx): string | undefined {
   switch (tx.codespace) {

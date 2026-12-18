@@ -422,7 +422,7 @@ function ModuleAccounts({ group }: { group: ParamGroup }) {
             <>
               {" "}
               <Link asChild color="accent.fg">
-                <NextLink href="/emergency">See what is switched on right now →</NextLink>
+                <NextLink href="/guardian">See what is switched on right now →</NextLink>
               </Link>
             </>
           )}

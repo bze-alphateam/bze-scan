@@ -63,7 +63,7 @@ describe("activity sentences of chain v8.3.0", () => {
     ["guardian", ["/bze.guardian.v1.MsgCloseChannel"], "Emergency: closed a channel"],
     ["guardian", ["/bze.guardian.v1.MsgUnblockDenom"], "Unblocked a token for crossing chains"],
     ["guardian", ["/bze.guardian.v1.MsgResumeAutomation"], "Resumed fee conversion and burning"],
-    ["guardian", [], "An emergency measure changed"],
+    ["guardian", [], "A safety switch changed"],
     ["token_admin", ["/bze.tokenfactory.MsgDisableMinting"], "Turned off minting of a token for good"],
     ["token_update", ["/bze.tokenfactory.MsgSetDenomConfig"], "Changed a token's community pool, transfer fee and gas surcharge"],
     ["token_update", ["/bze.tokenfactory.MsgSetDenomBranding"], "Updated a token's branding"],

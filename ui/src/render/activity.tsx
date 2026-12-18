@@ -498,7 +498,7 @@ const SENTENCES: Record<string, Sentence> = {
       MsgReopenChannel: "Reopened a channel",
     };
     const name = guardianAction(row);
-    return [name ? words[name] : "An emergency measure changed"];
+    return [name ? words[name] : "A safety switch changed"];
   },
 
   reward_join: (i) => [i.losses.length ? `Joined a reward program · ${amounts(i.losses, i.ctx)} locked` : "Joined a reward program"],

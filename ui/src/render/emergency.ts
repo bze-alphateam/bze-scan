@@ -5,8 +5,8 @@ import type { RenderMessage } from "@/render/messages/types";
 
 import { durationText } from "./future-block";
 
-// The emergency page and the site-wide banner in plain words. Pure functions
-// of the `/emergency` answer, so both read the same.
+// The guardian page (and the token and IBC callouts) in plain words. Pure
+// functions of the `/emergency` answer, so they all read the same.
 
 const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
@@ -24,34 +24,13 @@ export function channelText(c: EmergencyChannel): string {
 /** Whether an emergency chain halt is scheduled. */
 export const hasScheduledHalt = (e: Pick<Emergency, "plan">) => e.plan?.emergency === true;
 
-/** How many switches are in force: each list with items, paused automation, a scheduled emergency halt. */
-export function measureCount(e: Emergency): number {
-  return (
-    [e.halted_denoms.length > 0, e.blocked_denoms.length > 0, e.closed_channels.length > 0, e.disabled_messages.length > 0, e.automation_paused, hasScheduledHalt(e)].filter(Boolean)
-      .length
-  );
-}
-
 /**
- * The parts of the banner line, in the order of the page. `chainPaused`
- * drops the halt part: the pause strip already carries it.
+ * How many safety switches are on: each list with items, paused automation, a
+ * scheduled emergency halt. Halted tokens do not count: most are delisted
+ * tokens halted for good, a token's status rather than an emergency.
  */
-export function bannerParts(e: Emergency, chainPaused = false): string[] {
-  const parts: string[] = [];
-  if (e.halted_denoms.length) parts.push(`trading halted for ${plural(e.halted_denoms.length, "token", "tokens")}`);
-  if (e.blocked_denoms.length) parts.push(`${plural(e.blocked_denoms.length, "token", "tokens")} blocked from crossing chains`);
-  if (e.closed_channels.length) parts.push(`${plural(e.closed_channels.length, "channel", "channels")} closed`);
-  if (e.disabled_messages.length) parts.push(`${plural(e.disabled_messages.length, "kind", "kinds")} of actions switched off`);
-  if (e.automation_paused) parts.push("fee conversion and burning paused");
-  if (hasScheduledHalt(e) && !chainPaused) parts.push(`chain halt scheduled at block ${formatCount(e.plan!.height)}`);
-  return parts;
-}
-
-/** The banner's text: at most 3 parts, then "+ N more". */
-export function bannerText(parts: string[], max = 3): string {
-  const shown = parts.slice(0, max).join(" · ");
-  const more = parts.length - max;
-  return more > 0 ? `${shown} + ${more} more` : shown;
+export function measureCount(e: Emergency): number {
+  return [e.blocked_denoms.length > 0, e.closed_channels.length > 0, e.disabled_messages.length > 0, e.automation_paused, hasScheduledHalt(e)].filter(Boolean).length;
 }
 
 /** Whether the chain has stopped at the scheduled emergency halt: the node's height reached it, or the live halt watch says so. */
