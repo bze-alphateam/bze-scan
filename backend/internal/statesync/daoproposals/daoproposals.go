@@ -8,14 +8,12 @@
 // EXECUTION_FAILED, DAO by DAO; later runs (every Interval) refresh the
 // stored voting ones. The transformer marks a proposal dirty on each of its
 // events. A proposal the chain no longer has (cleaned up) keeps its indexed
-// values. A node without x/dao answers Unimplemented: "not supported", no
-// error, no rows, retried at the next run.
+// values.
 package daoproposals
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -126,9 +124,6 @@ func (s *Set) Name() string { return statesync.DaoProposals }
 // Interval is the period of the voting refresh.
 func (s *Set) Interval() time.Duration { return s.interval }
 
-// errUnsupported ends a run on a node without x/dao.
-var errUnsupported = errors.New("x/dao not supported")
-
 // FullResync lists the open proposals of every DAO on its first run, then
 // refreshes the stored voting ones.
 func (s *Set) FullResync(ctx context.Context) error {
@@ -141,17 +136,11 @@ func (s *Set) FullResync(ctx context.Context) error {
 			return fmt.Errorf("dao proposals: stored voting proposals: %w", err)
 		}
 	} else if ids, err = s.open(ctx); err != nil {
-		if errors.Is(err, errUnsupported) {
-			return nil
-		}
 		return err
 	}
 	rows := make([]Proposal, 0, len(ids))
 	for _, id := range ids {
 		row, ok, err := s.one(ctx, id)
-		if errors.Is(err, errUnsupported) {
-			return nil
-		}
 		if err != nil {
 			return err
 		}
@@ -176,11 +165,11 @@ func (s *Set) ResyncOne(ctx context.Context, key string) error {
 		return fmt.Errorf("dao proposals: key %q is not a proposal id", key)
 	}
 	row, ok, err := s.one(ctx, id)
-	if errors.Is(err, errUnsupported) || (err == nil && !ok) {
-		return nil
-	}
 	if err != nil {
 		return err
+	}
+	if !ok {
+		return nil
 	}
 	return s.deps.Store.Save(ctx, []Proposal{row})
 }
@@ -192,9 +181,6 @@ func (s *Set) open(ctx context.Context) ([]uint64, error) {
 	var next []byte
 	for {
 		resp, err := s.deps.Client.Daos(ctx, &daotypes.QueryDaosRequest{Pagination: &query.PageRequest{Key: next, Limit: PageLimit}})
-		if status.Code(err) == codes.Unimplemented {
-			return nil, errUnsupported
-		}
 		if err != nil {
 			return nil, fmt.Errorf("dao proposals: daos: %w", err)
 		}
@@ -215,9 +201,6 @@ func (s *Set) open(ctx context.Context) ([]uint64, error) {
 				Statuses:   []daotypes.ProposalStatus{daotypes.ProposalStatus_VOTING, daotypes.ProposalStatus_EXECUTION_FAILED},
 				Pagination: &query.PageRequest{Key: next, Limit: PageLimit},
 			})
-			if status.Code(err) == codes.Unimplemented {
-				return nil, errUnsupported
-			}
 			if err != nil {
 				return nil, fmt.Errorf("dao proposals: dao %d: %w", daoID, err)
 			}
@@ -240,8 +223,6 @@ func (s *Set) one(ctx context.Context, id uint64) (Proposal, bool, error) {
 	case codes.OK:
 	case codes.NotFound:
 		return Proposal{}, false, nil
-	case codes.Unimplemented:
-		return Proposal{}, false, errUnsupported
 	default:
 		return Proposal{}, false, fmt.Errorf("dao proposals: proposal %d: %w", id, err)
 	}

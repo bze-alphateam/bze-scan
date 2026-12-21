@@ -42,11 +42,9 @@ type DaoReader interface {
 }
 
 // DaoState reads DAOs live from the node. Implemented by daostate.Reader.
-// Live answers daostate.ErrNotFound for a DAO the chain does not have and
-// daostate.ErrUnsupported for a node without x/dao.
+// Live answers daostate.ErrNotFound for a DAO the chain does not have.
 type DaoState interface {
 	Live(ctx context.Context, id uint64) (*daostate.Live, error)
-	Supported(ctx context.Context) bool
 }
 
 // DaoTreasury reads the balances of a DAO's treasury account. Implemented by
@@ -78,7 +76,7 @@ func NewDaoController(repo DaoReader, live DaoState, treasury DaoTreasury) *DaoC
 // the DAOs with a nomination pending for an address; q the DAOs whose name
 // contains the text (at least 2 characters, case-insensitive). The filters
 // combine with AND.
-// supported is false while the node does not run x/dao yet.
+// supported is false only without a gRPC address.
 func (h *DaoController) Daos(c *echo.Context) error {
 	limit, err := parseLimit(c)
 	if err != nil {
@@ -122,7 +120,7 @@ func (h *DaoController) Daos(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "use either page or cursor")
 	}
 	ctx := c.Request().Context()
-	resp := dto.DaoList{Items: make([]dto.DaoSummary, 0, limit), Supported: h.live != nil && h.live.Supported(ctx)}
+	resp := dto.DaoList{Items: make([]dto.DaoSummary, 0, limit), Supported: h.live != nil}
 	var rows []repository.Dao
 	if pageNo > 0 {
 		var total int64
@@ -176,7 +174,7 @@ func (h *DaoController) Dao(c *echo.Context) error {
 	}
 	var live *daostate.Live
 	if h.live != nil {
-		// A node that is down, or without x/dao, leaves the live part out.
+		// A node that is down leaves the live part out.
 		if live, err = h.live.Live(ctx, uint64(id)); err != nil {
 			live = nil
 		}

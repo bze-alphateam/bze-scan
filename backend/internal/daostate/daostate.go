@@ -4,9 +4,6 @@
 // None of it is stored; each answer is cached in memory for a few seconds, so
 // N open tabs of one DAO cost one node call per query, and concurrent misses
 // of one key share a single call.
-//
-// A node that has not upgraded to v8.3.0 answers Unimplemented: every read
-// then fails with ErrUnsupported, which callers treat as "no live data".
 package daostate
 
 import (
@@ -15,7 +12,6 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"cosmossdk.io/math"
@@ -34,12 +30,8 @@ import (
 // DefaultTTL is how long an answer is served from the cache.
 const DefaultTTL = 5 * time.Second
 
-var (
-	// ErrNotFound means the chain has no such DAO.
-	ErrNotFound = errors.New("dao not found")
-	// ErrUnsupported means the node does not run x/dao (chain before v8.3.0).
-	ErrUnsupported = errors.New("the node does not run x/dao")
-)
+// ErrNotFound means the chain has no such DAO.
+var ErrNotFound = errors.New("dao not found")
 
 // Client is the part of the x/dao query client the reader uses;
 // daotypes.QueryClient satisfies it.
@@ -172,12 +164,6 @@ type Reader struct {
 
 	mu      sync.Mutex
 	entries map[string]entry
-
-	// answered is set once the node has answered an x/dao query.
-	answered atomic.Bool
-	// failedAt is when Supported last found the node not answering, so a
-	// node that does not run x/dao is asked once per TTL, not per request.
-	failedAt atomic.Int64
 }
 
 type entry struct {
@@ -196,25 +182,6 @@ func New(cfg Config, deps Deps) *Reader {
 	return &Reader{deps: deps, ttl: cfg.TTL, now: cfg.Now, entries: map[string]entry{}}
 }
 
-// Supported reports whether the node runs x/dao: true once a query has
-// answered, false for a node that answers Unimplemented (remembered for the
-// TTL) or that cannot be reached and has never answered (asked again).
-func (r *Reader) Supported(ctx context.Context) bool {
-	if r.answered.Load() {
-		return true
-	}
-	if at := r.failedAt.Load(); at != 0 && r.now().Sub(time.Unix(0, at)) < r.ttl {
-		return false
-	}
-	_, err := r.Params(ctx)
-	if errors.Is(err, ErrUnsupported) {
-		r.failedAt.Store(r.now().UnixNano())
-	}
-	// Any other failure (a node outage) is not remembered: the next request
-	// asks again.
-	return err == nil
-}
-
 // Params reads the module's parameters.
 func (r *Reader) Params(ctx context.Context) (Params, error) {
 	return cached(ctx, r, "params", func(ctx context.Context) (Params, error) {
@@ -222,7 +189,6 @@ func (r *Reader) Params(ctx context.Context) (Params, error) {
 		if err != nil {
 			return Params{}, r.fail("params", err)
 		}
-		r.answered.Store(true)
 		p := resp.Params
 		return Params{MaxSrPerDao: p.MaxSrPerDao, MaxStaticMembers: p.MaxStaticMembers, MaxOpenProposals: p.MaxOpenProposals,
 			MaxMsgsPerProposal: p.MaxMsgsPerProposal, MaxProposalBytes: p.MaxProposalBytes, MaxTitleLen: p.MaxTitleLen}, nil
@@ -236,7 +202,6 @@ func (r *Reader) Dao(ctx context.Context, id uint64) (Dao, error) {
 		if err != nil {
 			return Dao{}, r.fail(fmt.Sprintf("dao %d", id), err)
 		}
-		r.answered.Store(true)
 		return daoOf(resp.Dao), nil
 	})
 }
@@ -352,15 +317,10 @@ func (r *Reader) Live(ctx context.Context, id uint64) (*Live, error) {
 	return &out, nil
 }
 
-// fail maps a gRPC error: NotFound and Unimplemented get their sentinel.
+// fail maps a gRPC error: NotFound gets its sentinel.
 func (r *Reader) fail(what string, err error) error {
-	switch status.Code(err) {
-	case codes.NotFound:
-		// A NotFound answer is an answer: the module is there.
-		r.answered.Store(true)
+	if status.Code(err) == codes.NotFound {
 		return ErrNotFound
-	case codes.Unimplemented:
-		return ErrUnsupported
 	}
 	return fmt.Errorf("%s: %w", what, err)
 }

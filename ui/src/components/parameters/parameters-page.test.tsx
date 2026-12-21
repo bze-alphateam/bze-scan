@@ -8,7 +8,6 @@ import { fakeApi, pendingApi, renderWithProviders } from "@/test/render";
 
 import modules from "../../../test/fixtures/api/v1/modules.json";
 import params from "../../../test/fixtures/api/v1/params.json";
-import paramsV82 from "../../../test/fixtures/api/v1/params-v82-node.json";
 import halted from "../../../test/fixtures/api/v1/params/halted-denoms.json";
 import stats from "../../../test/fixtures/api/v1/stats.json";
 import tokens from "../../../test/fixtures/api/v1/tokens.json";
@@ -205,29 +204,6 @@ describe("ParametersPage", () => {
     expect(row("Emergency key holder")).toHaveTextContent("Nobody");
     await userEvent.click(within(row("Emergency key holder")).getByRole("button"));
     expect(screen.getByTestId("param-info")).toHaveTextContent("Nobody: only governance can use the emergency switches.");
-  });
-
-  it("hides the v8.3.0 rows and groups on a v8.2.x node and never says the chain did not answer", async () => {
-    const v82 = () => Promise.resolve(paramsV82 as ChainParams);
-    renderWithProviders(<ParametersPage group="dex" />, { api: api({ params: v82 }) });
-    await shown();
-    expect(screen.queryByText("not available")).not.toBeInTheDocument();
-    expect(screen.queryByText("The chain did not answer for this value right now.")).not.toBeInTheDocument();
-    for (const name of ["Pool price average", "Fee price guard", "Automatic swap price guard"]) {
-      expect(screen.queryByText(name)).not.toBeInTheDocument();
-    }
-    expect(screen.getByText("Price level crowding")).toBeInTheDocument();
-    expect(screen.getByText("Most fills per order")).toBeInTheDocument();
-    expect(screen.queryByText("native_denom")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("param-nav-item")).toHaveLength(11);
-    expect(within(screen.getByTestId("param-nav")).queryByRole("link", { name: /^DAOs/ })).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("param-nav")).queryByRole("link", { name: /^Emergency/ })).not.toBeInTheDocument();
-  });
-
-  it("falls back to the first group when ?group= names one a v8.2.x node does not have", async () => {
-    renderWithProviders(<ParametersPage group="dao" />, { api: api({ params: () => Promise.resolve(paramsV82 as ChainParams) }) });
-    expect(await shown()).toBe("fees");
-    expect(navItem("Fees")).toHaveAttribute("aria-current", "true");
   });
 
   it("renders without /stats when it fails", async () => {

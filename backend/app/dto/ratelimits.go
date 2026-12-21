@@ -44,8 +44,9 @@ type RateLimit struct {
 	Recv         RateLimitDirection `json:"recv"`
 }
 
-// RateLimitList is GET /api/v1/ibc/rate-limits. supported is false (and
-// items empty) for a node from before chain v8.3.0.
+// RateLimitList is GET /api/v1/ibc/rate-limits. supported is always true: it
+// was false for a node from before chain v8.3.0 and stays for the clients
+// that read it.
 type RateLimitList struct {
 	Supported         bool        `json:"supported"`
 	Items             []RateLimit `json:"items"`

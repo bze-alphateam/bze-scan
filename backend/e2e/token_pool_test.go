@@ -18,8 +18,8 @@ const usdcLPDenom = "ulp_" + usdcDenom + "_ubze"
 
 // The LP token page carries the pool's price state: the recorded VDL/BZE
 // pool holds 1000 VDL and 2000 BZE (spot 2) against a recorded average of
-// 1.8, 11.1% away, past both limits (10% and 3%). The USDC.n/BZE pool has no
-// recorded average, as on a node before v8.3.0.
+// 1.8, 11.1% away, past both limits (10% and 3%). The node answers NotFound
+// for the average of the USDC.n/BZE pool.
 func TestTheLPTokenPageCarriesThePoolPrice(t *testing.T) {
 	e := newSyncEnv(t)
 	base := e.serve(t, h316)

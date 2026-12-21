@@ -107,16 +107,6 @@ func TestFullResyncPagesThroughEveryDao(t *testing.T) {
 	assert.False(t, store.saved[0][1].SelfGoverned())
 }
 
-// A node without x/dao answers Unimplemented: not an error, nothing saved.
-func TestUnimplementedIsNotSupportedNotAFailure(t *testing.T) {
-	client := &fakeClient{err: status.Error(codes.Unimplemented, "unknown service bze.dao.Query")}
-	store := &memStore{}
-	set := newSet(client, store)
-	require.NoError(t, set.FullResync(context.Background()))
-	require.NoError(t, set.ResyncOne(context.Background(), "3"))
-	assert.Empty(t, store.saved)
-}
-
 func TestNoDaosSavesNothing(t *testing.T) {
 	store := &memStore{}
 	require.NoError(t, newSet(&fakeClient{}, store).FullResync(context.Background()))

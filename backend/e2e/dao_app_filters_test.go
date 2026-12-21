@@ -294,33 +294,6 @@ func TestDaoVotesOfAVoterAreNewestFirstWithEffectiveWeight(t *testing.T) {
 	}
 }
 
-// Against a node before chain v8.3.0 the new lists are empty and say so.
-func TestDaoAppListsAgainstANodeWithoutDaos(t *testing.T) {
-	e := newSyncEnv(t)
-	for _, m := range []string{"Params", "Daos", "Dao", "DaoController"} {
-		e.grpc.SetResponse("dao", m, "", nil)
-	}
-	for _, id := range []string{"1", "2"} {
-		e.grpc.SetResponse("dao", "Dao", id, nil)
-		e.grpc.SetResponse("dao", "DaoController", id, nil)
-	}
-	code, _ := e.syncState(t)
-	require.Equal(t, 0, code)
-	base := e.serveAPI(t)
-
-	for _, q := range []string{"member=" + daoAdmin, "source=sr/1", "pending_admin=" + daoAdmin, "q=ab"} {
-		l := into[dto.DaoList](t, fetch(t, base+"/daos?"+q))
-		assert.False(t, l.Supported, q)
-		assert.Empty(t, l.Items, q)
-	}
-	feed := into[dto.DaoProposalFeed](t, fetch(t, base+"/dao-proposals?status=voting"))
-	assert.False(t, feed.Supported)
-	assert.Empty(t, feed.Items)
-	ballots := into[dto.VoterBallotList](t, fetch(t, base+"/dao-votes?voter="+daoAdmin))
-	assert.False(t, ballots.Supported)
-	assert.Empty(t, ballots.Items)
-}
-
 // The numbered pages of the DAOs list: total counts what the same filters
 // list without paging, so the count and the rows cannot drift apart.
 func TestDaosListInNumberedPagesWithTheTotal(t *testing.T) {

@@ -38,9 +38,7 @@
 #     three legacy ulp_ pools (the third tests the fallback) and one hashed
 #     ulp/<hash> pool (chain v8.2.0+).
 #   Denoms in file names are path-escaped (factory%2Fbze1…%2Fuvdl).
-#     per ibc denom: transfer/Denom.<hash>.json (base denom and trace hops, chain v8.3.0
-#     and later; the two transfer/DenomTrace files, the answer of a node before v8.3.0,
-#     are kept by hand)
+#     per ibc denom: transfer/Denom.<hash>.json (base denom and trace hops)
 #   holders (the holders snapshot):
 #     bank/DenomOwners.json, the answer for a denom nobody holds (the fake's
 #     fallback for every other denom)

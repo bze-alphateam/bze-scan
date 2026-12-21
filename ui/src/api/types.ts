@@ -1049,8 +1049,8 @@ export type ParamModule =
 
 /**
  * `GET /params`: by module name; a module the node failed to answer is absent.
- * Beside the modules the answer holds `chain: { v830: boolean }` (false only
- * when the node runs a chain older than v8.3.0).
+ * Beside the modules the answer holds `chain: { v830: true }`, kept for older
+ * clients.
  */
 export type ChainParams = Partial<Record<ParamModule, ModuleParams>> & { chain?: { v830: boolean } };
 
@@ -1131,7 +1131,7 @@ export interface DaoSummary {
   proposals_open?: number;
 }
 
-/** `/daos`: `supported` is false on a node that has not upgraded to chain v8.3.0. */
+/** `/daos`: `supported` is false only when the API has no node to read the DAOs from. */
 export interface DaoList extends Page<DaoSummary> {
   supported: boolean;
 }
@@ -1361,7 +1361,7 @@ export interface RateLimit {
 }
 
 export interface RateLimitList {
-  /** False (and no items) for a node from before chain v8.3.0. */
+  /** Always true; kept for older clients. */
   supported: boolean;
   items: RateLimit[];
   blacklisted_denoms: string[];
@@ -1392,7 +1392,7 @@ export interface EmergencyPlan {
 
 /** `GET /emergency`: every emergency switch at `height`. */
 export interface Emergency {
-  /** False on a node from before chain v8.3.0 (every list is then empty). */
+  /** Always true; kept for older clients. */
   supported: boolean;
   height: number;
   active: boolean;

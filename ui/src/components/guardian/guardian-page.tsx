@@ -81,13 +81,6 @@ function StatusTab() {
     );
   }
   const e = emergency.data;
-  if (!e.supported) {
-    return (
-      <StateBox tone="info" icon={<LuCircleCheck size={20} />} title="The guardian arrives with chain v8.3.0" data-testid="emergency-unsupported">
-        The chain this explorer reads has no guardian or safety switches yet. This page fills in once it runs v8.3.0.
-      </StateBox>
-    );
-  }
   return (
     <Stack gap="5">
       <StatusCard e={e} />

@@ -87,18 +87,3 @@ func TestIBCRateLimits(t *testing.T) {
 	assert.JSONEq(t, "[]", string(into[map[string]json.RawMessage](t, r)["rate_limits"]), "a denom without limits has an empty list")
 	assert.Equal(t, 1, e.grpc.Requests("ratelimit", "AllRateLimits"), "the 30 s cache serves every request")
 }
-
-func TestIBCRateLimitsBeforeV830(t *testing.T) {
-	e := newSyncEnv(t)
-	code, out := e.syncState(t)
-	require.Equal(t, 0, code, out)
-	e.grpc.SetResponse("ratelimit", "AllRateLimits", "", nil) // the node does not have the module
-	base := e.serveAPI(t)
-
-	r := fetch(t, base+"/ibc/rate-limits")
-	require.Equal(t, http.StatusOK, r.status, string(r.body))
-	assert.JSONEq(t, `{"supported":false,"items":[],"blacklisted_denoms":[]}`, string(r.body))
-	r = fetch(t, base+"/tokens/ubze")
-	require.Equal(t, http.StatusOK, r.status, string(r.body))
-	assert.Empty(t, into[dto.Token](t, r).RateLimits)
-}

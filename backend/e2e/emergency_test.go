@@ -107,18 +107,8 @@ func TestEmergencyState(t *testing.T) {
 	assert.Equal(t, &dto.EmergencyPlan{Name: "emergency-halt-25000000", Height: 25000000, Info: "stop", Emergency: true}, got.Plan)
 }
 
-// A node answering the guardian query Unimplemented (before v8.3.0) is
-// reported as unsupported; one that fails is a 502.
-func TestEmergencyStateOfOlderAndBrokenNodes(t *testing.T) {
-	e := newSyncEnv(t)
-	e.grpc.SetResponse("guardian", "Params", "", []byte(`{"code":12,"message":"unknown service","details":[]}`))
-	base := e.serveEmergency(t)
-
-	got := into[dto.Emergency](t, fetch(t, base+"/emergency"))
-	assert.False(t, got.Supported)
-	assert.False(t, got.Active)
-	assert.Empty(t, got.BlockedDenoms)
-
+// A node that fails a guardian query is a 502.
+func TestEmergencyStateOfABrokenNode(t *testing.T) {
 	e2 := newSyncEnv(t)
 	e2.grpc.SetResponse("guardian", "AutomationPaused", "", []byte(`{"code":13,"message":"boom","details":[]}`))
 	r := fetch(t, e2.serveEmergency(t)+"/emergency")

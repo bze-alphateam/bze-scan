@@ -75,7 +75,6 @@ export const queryKeys = {
   upgrade: (height: number) => ["upgrade", height] as const,
   liveHalt: () => ["upgrade", "live"] as const,
   daos: (type: DaoType | null) => ["daos", type] as const,
-  daosSupport: () => ["daos", "support"] as const,
   daosByAdmin: (admin: string) => ["daos", "admin", admin] as const,
   dao: (id: number) => ["dao", id] as const,
   daoHistory: (id: number) => ["dao-history", id] as const,
@@ -537,17 +536,6 @@ export function useDaos(type: DaoType | null) {
     initialPageParam: firstPage(20),
     getNextPageParam: nextPage(20),
     ...firstPageLive,
-  });
-}
-
-/** The first page of the DAOs: `supported` says whether the chain runs them (the nav entry hides when it does not). */
-export function useDaosSupport() {
-  const api = useApi();
-  return useQuery({
-    queryKey: queryKeys.daosSupport(),
-    queryFn: ({ signal }) => api.daos({ limit: 1 }, signal),
-    ...reference,
-    select: (list) => list.supported,
   });
 }
 

@@ -132,9 +132,8 @@ func (f *fakeDaos) Labels(_ context.Context, addrs []string) (map[string]reposit
 }
 
 type fakeDaoState struct {
-	live      map[uint64]*daostate.Live
-	err       error
-	supported bool
+	live map[uint64]*daostate.Live
+	err  error
 }
 
 func (f *fakeDaoState) Live(_ context.Context, id uint64) (*daostate.Live, error) {
@@ -147,8 +146,6 @@ func (f *fakeDaoState) Live(_ context.Context, id uint64) (*daostate.Live, error
 	}
 	return l, nil
 }
-
-func (f *fakeDaoState) Supported(context.Context) bool { return f.supported }
 
 type fakeTreasury struct {
 	coins []chainstate.Coin
@@ -195,7 +192,7 @@ func liveStake() *daostate.Live {
 
 func TestDaosListNewestFirstWithFiltersAndPages(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(3, "C", "stake"), indexedDao(2, "B", "static_list"), indexedDao(1, "A", "stake")}}
-	e := daoServer(f, &fakeDaoState{supported: true}, nil)
+	e := daoServer(f, &fakeDaoState{}, nil)
 
 	rec := get(t, e, "/api/v1/daos?limit=2&type=stake&admin="+daoAdmin)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -220,18 +217,15 @@ func TestDaosListNewestFirstWithFiltersAndPages(t *testing.T) {
 	}
 }
 
-// A node before v8.3.0: an empty list that says it is not supported yet.
-func TestDaosListOfANodeWithoutDaosIsNotSupported(t *testing.T) {
-	for name, state := range map[string]controller.DaoState{"unsupported": &fakeDaoState{}, "no node": nil} {
-		t.Run(name, func(t *testing.T) {
-			rec := get(t, daoServer(&fakeDaos{}, state, nil), "/api/v1/daos")
-			require.Equal(t, http.StatusOK, rec.Code)
-			page := decode[dto.DaoList](t, rec)
-			assert.False(t, page.Supported)
-			assert.Empty(t, page.Items)
-			assert.Nil(t, page.NextCursor)
-		})
-	}
+// Without a node (no gRPC address): an empty list that says it is not
+// supported.
+func TestDaosListWithoutANodeIsNotSupported(t *testing.T) {
+	rec := get(t, daoServer(&fakeDaos{}, nil, nil), "/api/v1/daos")
+	require.Equal(t, http.StatusOK, rec.Code)
+	page := decode[dto.DaoList](t, rec)
+	assert.False(t, page.Supported)
+	assert.Empty(t, page.Items)
+	assert.Nil(t, page.NextCursor)
 }
 
 func TestStakeDaoPage(t *testing.T) {
@@ -279,7 +273,7 @@ func TestStaticListDaoPageOmitsTheElectorateStake(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "electorate_stake")
 }
 
-// A failed or unsupported live read, or a failed treasury read, keeps the
+// A failed live read, or a failed treasury read, keeps the
 // indexed part and reports the live part unavailable.
 func TestDaoPageWhenTheNodeFails(t *testing.T) {
 	row := indexedDao(2, "Stakers", "stake")
@@ -287,10 +281,9 @@ func TestDaoPageWhenTheNodeFails(t *testing.T) {
 		state controller.DaoState
 		tr    controller.DaoTreasury
 	}{
-		"node down":   {&fakeDaoState{err: errors.New("down")}, &fakeTreasury{}},
-		"unsupported": {&fakeDaoState{err: daostate.ErrUnsupported}, &fakeTreasury{}},
-		"no node":     {nil, nil},
-		"treasury":    {&fakeDaoState{live: map[uint64]*daostate.Live{2: liveStake()}}, &fakeTreasury{err: errors.New("down")}},
+		"node down": {&fakeDaoState{err: errors.New("down")}, &fakeTreasury{}},
+		"no node":   {nil, nil},
+		"treasury":  {&fakeDaoState{live: map[uint64]*daostate.Live{2: liveStake()}}, &fakeTreasury{err: errors.New("down")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := get(t, daoServer(&fakeDaos{daos: []repository.Dao{row}}, tc.state, tc.tr), "/api/v1/daos/2")
@@ -387,7 +380,7 @@ func TestSearchByATreasuryAddressFindsTheDao(t *testing.T) {
 
 func TestDaosFiltersMemberSourcePendingAdminAndName(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(1, "A", "stake")}}
-	e := daoServer(f, &fakeDaoState{supported: true}, nil)
+	e := daoServer(f, &fakeDaoState{}, nil)
 
 	rec := get(t, e, "/api/v1/daos?type=stake&member="+strings.ToUpper(daoAdmin)+"&pending_admin="+daoAdmin+
 		"&source=sr/7&source=dr/factory/bze1x/uhoney&q=%20Fo%25_%20")
@@ -405,7 +398,7 @@ func TestDaosFiltersMemberSourcePendingAdminAndName(t *testing.T) {
 }
 
 func TestDaosFilterBadRequests(t *testing.T) {
-	e := daoServer(&fakeDaos{}, &fakeDaoState{supported: true}, nil)
+	e := daoServer(&fakeDaos{}, &fakeDaoState{}, nil)
 	tooMany := strings.Repeat("&source=sr/1", 21)
 	for _, path := range []string{
 		"/api/v1/daos?member=nope", "/api/v1/daos?pending_admin=nope", "/api/v1/daos?member=cosmos1" + daoAdmin[4:],
@@ -421,7 +414,7 @@ func TestDaosFilterBadRequests(t *testing.T) {
 
 func TestDaosWithoutPageHaveNoTotal(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(1, "A", "stake")}, total: 9}
-	rec := get(t, daoServer(f, &fakeDaoState{supported: true}, nil), "/api/v1/daos")
+	rec := get(t, daoServer(f, &fakeDaoState{}, nil), "/api/v1/daos")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Zero(t, f.pageCalls)
 	assert.Zero(t, f.totalCalls)
@@ -430,7 +423,7 @@ func TestDaosWithoutPageHaveNoTotal(t *testing.T) {
 
 func TestDaosPageReadsTheOffsetAndTheTotalUnderTheSameFilter(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(3, "C", "stake")}, total: 23}
-	e := daoServer(f, &fakeDaoState{supported: true}, nil)
+	e := daoServer(f, &fakeDaoState{}, nil)
 
 	rec := get(t, e, "/api/v1/daos?type=stake&q=ab&member="+daoAdmin+"&source=sr/1&page=3&limit=20")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -448,7 +441,7 @@ func TestDaosPageReadsTheOffsetAndTheTotalUnderTheSameFilter(t *testing.T) {
 }
 
 func TestDaosPageCannotCombineWithCursorAndMustBeValid(t *testing.T) {
-	e := daoServer(&fakeDaos{}, &fakeDaoState{supported: true}, nil)
+	e := daoServer(&fakeDaos{}, &fakeDaoState{}, nil)
 	cursor := dto.EncodeCursor(5)
 	assert.Equal(t, http.StatusBadRequest, get(t, e, "/api/v1/daos?page=1&cursor="+cursor).Code)
 	for _, page := range []string{"0", "-1", "abc", "1.5", "99999999999"} {
@@ -458,21 +451,21 @@ func TestDaosPageCannotCombineWithCursorAndMustBeValid(t *testing.T) {
 
 func TestDaosPagePastTheEndIsEmptyWithTheRealTotal(t *testing.T) {
 	f := &fakeDaos{total: 23}
-	rec := get(t, daoServer(f, &fakeDaoState{supported: true}, nil), "/api/v1/daos?page=9&limit=20")
+	rec := get(t, daoServer(f, &fakeDaoState{}, nil), "/api/v1/daos?page=9&limit=20")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"items":[],"next_cursor":null,"supported":true,"total":23}`, rec.Body.String())
 }
 
-func TestDaosPageOfANodeWithoutDaosHasTotalZero(t *testing.T) {
+func TestDaosPageWithoutANodeHasTotalZero(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(1, "A", "stake")}, total: 4}
-	rec := get(t, daoServer(f, &fakeDaoState{supported: false}, nil), "/api/v1/daos?page=1")
+	rec := get(t, daoServer(f, nil, nil), "/api/v1/daos?page=1")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"items":[],"next_cursor":null,"supported":false,"total":0}`, rec.Body.String())
 }
 
 func TestDaosPageSetsTheNextCursorWhenMoreRowsFollow(t *testing.T) {
 	f := &fakeDaos{daos: []repository.Dao{indexedDao(3, "C", "stake"), indexedDao(2, "B", "stake"), indexedDao(1, "A", "stake")}, total: 3}
-	rec := get(t, daoServer(f, &fakeDaoState{supported: true}, nil), "/api/v1/daos?page=1&limit=2")
+	rec := get(t, daoServer(f, &fakeDaoState{}, nil), "/api/v1/daos?page=1&limit=2")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), `"next_cursor":"`+dto.EncodeCursor(2)+`"`)
 	assert.Equal(t, 3, f.gotLimit)

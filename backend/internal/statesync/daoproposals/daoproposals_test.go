@@ -205,24 +205,6 @@ func TestResyncOne(t *testing.T) {
 	assert.Error(t, set.ResyncOne(context.Background(), "x"))
 }
 
-func TestUnimplementedIsNotSupportedNotAFailure(t *testing.T) {
-	c := &fakeClient{err: status.Error(codes.Unimplemented, "unknown service bze.dao.Query")}
-	st := &memStore{voting: []uint64{1}}
-	set := newSet(c, st)
-
-	require.NoError(t, set.FullResync(context.Background()))
-	require.NoError(t, set.ResyncOne(context.Background(), "1"))
-	assert.Empty(t, st.saved)
-
-	// Still not walked: once the node upgrades, the first run lists the DAOs.
-	c.err = nil
-	c.daos = []daotypes.Dao{{Id: 1}}
-	c.proposals = map[uint64]daotypes.QueryProposalResponse{1: proposal(1, 1, daotypes.ProposalStatus_VOTING, 1)}
-	require.NoError(t, set.FullResync(context.Background()))
-	assert.Len(t, c.listed, 1)
-	assert.Len(t, st.saved, 1)
-}
-
 func TestNodeFailuresAreErrors(t *testing.T) {
 	c := &fakeClient{err: errors.New("connection refused")}
 	set := newSet(c, &memStore{})

@@ -162,7 +162,7 @@ function Blocked({ denoms }: { denoms: string[] }) {
 /** The loaded page: the channels, each with its limits when the chain has them, and the blocked tokens. */
 function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { channels: IbcChannel[]; limits: RateLimitList | undefined; limitsFailed: boolean; retryLimits: () => void; closed: ReadonlySet<string> }) {
   const now = useNow();
-  const supported = limits?.supported === true;
+  const loaded = limits !== undefined;
   const byChannel = limitsByChannel(limits?.items ?? []);
   const known = new Set(channels.map((c) => c.channel_id));
   const others = (limits?.items ?? []).filter((l) => !known.has(l.channel_id));
@@ -178,12 +178,7 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
           </Link>
         </Callout>
       )}
-      {limits && !supported && (
-        <Callout tone="acc" title="IBC limits arrive with chain v8.3.0" data-testid="limits-unsupported">
-          Until then the channels are listed without limits.
-        </Callout>
-      )}
-      {supported && (
+      {loaded && (
         <HStack gap="2" color="fg.muted" fontSize="13px">
           <Text>How the limits work</Text>
           <LimitsHelp />
@@ -194,9 +189,9 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
           The explorer has not seen a channel yet.
         </StateBox>
       ) : (
-        channels.map((c) => <ChannelCard key={c.channel_id} channel={c} limits={byChannel.get(c.channel_id) ?? []} showLimits={supported} now={now} closedByEmergency={closed.has(c.channel_id)} />)
+        channels.map((c) => <ChannelCard key={c.channel_id} channel={c} limits={byChannel.get(c.channel_id) ?? []} showLimits={loaded} now={now} closedByEmergency={closed.has(c.channel_id)} />)
       )}
-      {supported && others.length > 0 && (
+      {loaded && others.length > 0 && (
         <Card title="Other channels" meta="Limits on channels the explorer has not listed above." data-testid="other-channels" p="0">
           <Box px="4" pb="1">
             {others.map((l) => (
@@ -205,7 +200,7 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
           </Box>
         </Card>
       )}
-      {supported && limits.blacklisted_denoms.length > 0 && <Blocked denoms={limits.blacklisted_denoms} />}
+      {loaded && limits.blacklisted_denoms.length > 0 && <Blocked denoms={limits.blacklisted_denoms} />}
     </Stack>
   );
 }
@@ -214,9 +209,9 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
 export function IbcPage() {
   const channels = useIbcChannels();
   const limits = useRateLimits();
-  // Loading, failed or pre-v8.3.0 reads add nothing: the channels keep their IBC state.
+  // Loading or failed reads add nothing: the channels keep their IBC state.
   const emergency = useEmergency().data;
-  const closed = new Set(emergency?.supported ? emergency.closed_channels.map((c) => c.channel_id) : []);
+  const closed = new Set(emergency ? emergency.closed_channels.map((c) => c.channel_id) : []);
   return (
     <Box>
       <PageTitle title="Cross-chain" intro="BZE's IBC channels, and how much of each token may still cross them today." />

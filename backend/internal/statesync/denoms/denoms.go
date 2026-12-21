@@ -35,7 +35,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cosmos/cosmos-sdk/types/query"
@@ -50,7 +49,6 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chainregistry"
-	"github.com/bze-alphateam/bze-scan/backend/internal/legacytransfer"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync"
 )
 
@@ -123,7 +121,6 @@ type Bank interface {
 // tokenfactorytypes.QueryClient satisfies it.
 type TokenFactory interface {
 	DenomAuthority(ctx context.Context, in *tokenfactorytypes.QueryDenomAuthorityRequest, opts ...grpc.CallOption) (*tokenfactorytypes.QueryDenomAuthorityResponse, error)
-	// DenomConfig is chain v8.3.0's; an older node answers Unimplemented.
 	DenomConfig(ctx context.Context, in *tokenfactorytypes.QueryDenomConfigRequest, opts ...grpc.CallOption) (*tokenfactorytypes.QueryDenomConfigResponse, error)
 }
 
@@ -136,22 +133,14 @@ type Tradebin interface {
 }
 
 // Transfer is the part of the IBC transfer query client the set uses: the
-// Denom query of ibc-go v10 (nodes on chain v8.3.0 and later) and, for a node
-// that has not upgraded yet and answers it Unimplemented, the old DenomTrace
-// query. NewTransfer builds both over one connection.
+// Denom query of ibc-go v10. ibctransfertypes.QueryClient satisfies it.
 type Transfer interface {
 	Denom(ctx context.Context, in *ibctransfertypes.QueryDenomRequest, opts ...grpc.CallOption) (*ibctransfertypes.QueryDenomResponse, error)
-	DenomTrace(ctx context.Context, in *legacytransfer.QueryDenomTraceRequest, opts ...grpc.CallOption) (*legacytransfer.QueryDenomTraceResponse, error)
-}
-
-type transfer struct {
-	ibctransfertypes.QueryClient
-	legacytransfer.Client
 }
 
 // NewTransfer returns the Transfer of a node connection.
 func NewTransfer(cc grpc.ClientConnInterface) Transfer {
-	return transfer{QueryClient: ibctransfertypes.NewQueryClient(cc), Client: legacytransfer.NewClient(cc)}
+	return ibctransfertypes.NewQueryClient(cc)
 }
 
 // denomTrace is an IBC denom's path of port/channel pairs
@@ -276,10 +265,6 @@ type Set struct {
 	interval time.Duration
 	mu       sync.Mutex
 
-	// noConfig is set when the node answered DenomConfig Unimplemented in the
-	// current run; each run clears it.
-	noConfig atomic.Bool
-
 	// known are the stored denoms, for Canonical.
 	knownMu sync.RWMutex
 	known   map[string]bool
@@ -348,7 +333,6 @@ func (s *Set) learn(full bool, denoms ...string) {
 func (s *Set) FullResync(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noConfig.Store(false)
 
 	supply := map[string]string{}
 	var next []byte
@@ -444,7 +428,6 @@ func (s *Set) ResyncOne(ctx context.Context, key string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noConfig.Store(false)
 
 	md, err := s.metadata(ctx, key)
 	if err != nil {
@@ -712,20 +695,10 @@ func (s *Set) row(ctx context.Context, denom string, md *banktypes.Metadata, sup
 	return row, nil
 }
 
-// settings reads the v8.3.0 settings of a factory denom. A node that answers
-// DenomConfig Unimplemented predates them: it is probed once per run (the
-// answer is remembered in noConfig) and the denom keeps NULLs, since its
-// authority would otherwise decode as minting turned off.
+// settings reads the settings of a factory denom.
 func (s *Set) settings(ctx context.Context, row *Denom, mintable bool) error {
-	if s.noConfig.Load() {
-		return nil
-	}
 	resp, err := s.deps.TokenFactory.DenomConfig(ctx, &tokenfactorytypes.QueryDenomConfigRequest{Denom: row.Denom})
-	switch {
-	case status.Code(err) == codes.Unimplemented:
-		s.noConfig.Store(true)
-		return nil
-	case err != nil:
+	if err != nil {
 		return fmt.Errorf("tokenfactory DenomConfig %s: %w", row.Denom, err)
 	}
 	row.Mintable = &mintable
@@ -863,38 +836,23 @@ func (s *Set) originAsset(ctx context.Context, row *Denom, trace *denomTrace, fi
 	return asset, nil
 }
 
-// trace asks the node for the trace of an IBC denom's hash: Query/Denom,
-// and, on a node that does not have it yet (Unimplemented, before its network
-// upgrades to chain v8.3.0), the old Query/DenomTrace. nil when the node does
-// not know the hash.
+// trace asks the node for the trace of an IBC denom's hash (Query/Denom).
+// nil when the node does not know the hash.
 func (s *Set) trace(ctx context.Context, hash string) (*denomTrace, error) {
 	resp, err := s.deps.Transfer.Denom(ctx, &ibctransfertypes.QueryDenomRequest{Hash: hash})
-	switch status.Code(err) {
-	case codes.OK:
-		if resp.Denom == nil {
-			return nil, nil
-		}
-		hops := make([]string, 0, 2*len(resp.Denom.Trace))
-		for _, h := range resp.Denom.Trace {
-			hops = append(hops, h.PortId, h.ChannelId)
-		}
-		return &denomTrace{Path: strings.Join(hops, "/"), Base: resp.Denom.Base}, nil
-	case codes.NotFound:
-		return nil, nil
-	case codes.Unimplemented:
-	default:
-		return nil, err
-	}
-	old, err := s.deps.Transfer.DenomTrace(ctx, &legacytransfer.QueryDenomTraceRequest{Hash: hash})
 	switch {
 	case status.Code(err) == codes.NotFound:
 		return nil, nil
 	case err != nil:
 		return nil, err
-	case old.DenomTrace == nil:
+	case resp.Denom == nil:
 		return nil, nil
 	}
-	return &denomTrace{Path: old.DenomTrace.Path, Base: old.DenomTrace.BaseDenom}, nil
+	hops := make([]string, 0, 2*len(resp.Denom.Trace))
+	for _, h := range resp.Denom.Trace {
+		hops = append(hops, h.PortId, h.ChannelId)
+	}
+	return &denomTrace{Path: strings.Join(hops, "/"), Base: resp.Denom.Base}, nil
 }
 
 // channels returns the channel ids of an IBC path (port/channel pairs:
