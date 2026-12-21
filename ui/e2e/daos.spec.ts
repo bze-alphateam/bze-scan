@@ -22,13 +22,6 @@ test.describe("DAOs list", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Hive Stakers" })).toBeVisible();
   });
 
-  test("says DAOs arrive with v8.3.0 and hides the nav entry before the upgrade", async ({ page }) => {
-    await mockApi(page, { "v1/daos": { items: [], next_cursor: null, supported: false } });
-    await page.goto("/daos");
-    await expect(page.getByTestId("daos-unsupported")).toContainText("DAOs arrive with chain v8.3.0");
-    await expect(page.getByRole("navigation", { name: "Explorer" }).getByRole("link", { name: "DAOs" })).toHaveCount(0);
-  });
-
   test("explains how to create a DAO when there is none", async ({ page }) => {
     await mockApi(page, { "v1/daos": { items: [], next_cursor: null, supported: true } });
     await page.goto("/daos");

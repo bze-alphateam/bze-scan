@@ -61,8 +61,6 @@ export interface ParamDef {
   advanced?: boolean;
   /** Read from `/stats` (as a decimal) instead of the module's params. */
   fromStats?: (stats: Stats) => string | null;
-  /** Exists from chain v8.3.0 on: hidden while the node runs an older chain (its zero values mean nothing). */
-  v830?: boolean;
 }
 
 export interface GroupDef {
@@ -71,8 +69,6 @@ export interface GroupDef {
   modules: ParamModule[];
   description: string;
   see?: { label: string; href: string };
-  /** Exists from chain v8.3.0 on: hidden while the node runs an older chain. */
-  v830?: boolean;
 }
 
 export const PARAM_GROUPS: GroupDef[] = [
@@ -123,21 +119,14 @@ export const PARAM_GROUPS: GroupDef[] = [
     label: "DAOs",
     modules: ["dao"],
     description: "The limits every DAO created on BZE lives within. Each DAO sets its own rules inside them.",
-    v830: true,
   },
   {
     group: "emergency",
     label: "Emergency",
     modules: ["guardian"],
     description: "Who can pull the emergency switches, and what they do.",
-    v830: true,
   },
 ];
-
-/** Whether the node the explorer reads runs chain v8.3.0 or later; false when the answer does not say. */
-export function chainV830(params: ChainParams): boolean {
-  return params.chain?.v830 === true;
-}
 
 /** The module accounts a parameter can name (tradebin's fee destinations). */
 export const MODULE_ACCOUNTS: Record<string, { name: string; address: string }> = {
@@ -615,7 +604,6 @@ export const PARAMETERS: ParamDef[] = [
       const span = stats?.avg_block_time_ms && blocks > 0 ? `, ${aboutDuration((blocks * stats.avg_block_time_ms) / 1000)}` : "";
       return `The chain keeps a moving average of every pool's price, with a half-life of ${first(v)} blocks${span}. The two price guards below compare a pool with it.`;
     },
-    v830: true,
   },
   {
     group: "dex",
@@ -625,7 +613,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "decimal_pct",
     explain: (v) =>
       `When the pool between BZE and the fee token is more than ${first(v)} away from its average price, a protocol fee the payer would pay in that token is charged in BZE instead.`,
-    v830: true,
   },
   {
     group: "dex",
@@ -635,7 +622,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "decimal_pct",
     explain: (v) =>
       `Beyond ${first(v)} away from its average price, the fee collector's conversion swaps and the burner's IBC moves through that pool are refused and retried later.`,
-    v830: true,
   },
   // Factory
   {
@@ -689,7 +675,6 @@ export const PARAMETERS: ParamDef[] = [
     name: "Locked IBC coins: most moved at once",
     format: "decimal_pct",
     explain: (v) => `One move of locked cross-chain coins takes at most ${first(v)} of the pool's reserve.`,
-    v830: true,
   },
   {
     group: "burner",
@@ -703,7 +688,6 @@ export const PARAMETERS: ParamDef[] = [
       const span = stats?.avg_block_time_ms && blocks > 0 ? ` (${aboutDuration((blocks * stats.avg_block_time_ms) / 1000)})` : "";
       return `After one move of locked cross-chain coins the Burner waits ${first(v)} blocks${span} before it moves more.`;
     },
-    v830: true,
   },
   // CoinTrunk
   {
@@ -748,7 +732,6 @@ export const PARAMETERS: ParamDef[] = [
       new BigNumber(String(coinOf(v.raw[0])?.amount ?? NaN)).isZero()
         ? "Creating a DAO is free."
         : `Paid once by whoever creates a DAO. ${v.raw[1] === "burner" ? "It is sent to the Burner and destroyed." : `It is sent to the ${v.text[1]}.`}`,
-    v830: true,
   },
   {
     group: "dao",
@@ -758,7 +741,6 @@ export const PARAMETERS: ParamDef[] = [
     format: ["duration", "duration"],
     show: (v) => `${v.text[0]} to ${v.text[1]}`,
     explain: (v) => `Each DAO sets how long its proposals are voted on, anywhere from ${v.text[0]} to ${v.text[1]}. The same limits hold for its expedited period.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -767,7 +749,6 @@ export const PARAMETERS: ParamDef[] = [
     name: "Time to retry a failed execution",
     format: "duration",
     explain: (v) => `A passed proposal whose execution failed can be retried for ${first(v)} after its vote ended. After that it expires.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -777,7 +758,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "duration",
     explain: (v) =>
       `An expedited proposal of a stake DAO that already meets the expedited bars can only finish early after ${first(v)}, so voters have time to react. Fixed-list DAOs are exempt.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -787,7 +767,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "count",
     show: (v) => `${first(v)} per DAO`,
     explain: (v) => `A DAO can have at most ${first(v)} proposals being voted on at the same time.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -797,7 +776,6 @@ export const PARAMETERS: ParamDef[] = [
     format: ["count", "count"],
     show: (v) => `${v.text[0]} messages · ${v.text[1]} bytes`,
     explain: (v) => `A proposal, or an admin execution, carries at most ${v.text[0]} messages, and ${v.text[1]} bytes in all.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -807,7 +785,6 @@ export const PARAMETERS: ParamDef[] = [
     format: ["count", "count"],
     show: (v) => `${v.text[0]} · ${v.text[1]} bytes`,
     explain: (v) => `A proposal title can be ${v.text[0]} bytes long and its summary ${v.text[1]}.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -816,7 +793,6 @@ export const PARAMETERS: ParamDef[] = [
     name: "Members of a fixed-list DAO",
     format: "count",
     explain: (v) => `A DAO whose voters are a fixed list of addresses can have at most ${first(v)} of them.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -825,7 +801,6 @@ export const PARAMETERS: ParamDef[] = [
     name: "Staking rewards per stake DAO",
     format: "count",
     explain: (v) => `A stake DAO takes its voters from at most ${first(v)} staking rewards programs.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -835,7 +810,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "count",
     show: (v) => `${first(v)} days`,
     explain: (v) => `Tokens locked in a staking reward vote in a stake DAO only when they stay locked for at least ${first(v)} days after unstaking.`,
-    v830: true,
   },
   {
     group: "dao",
@@ -845,7 +819,6 @@ export const PARAMETERS: ParamDef[] = [
     format: "count",
     advanced: true,
     explain: (v) => `Clearing the votes of a finished proposal deletes at most ${first(v)} of them per call.`,
-    v830: true,
   },
   // Emergency
   {
@@ -859,7 +832,6 @@ export const PARAMETERS: ParamDef[] = [
       v.raw[0] === ""
         ? "Nobody: only governance can use the emergency switches."
         : `Emergency key holder: ${v.text[0]}. It can tighten IBC limits, block a token from crossing chains, halt trading of tokens, switch off kinds of actions, pause fee conversion and burning, close a channel or halt the chain; only governance can undo.`,
-    v830: true,
   },
 ];
 
@@ -970,10 +942,9 @@ export function plainKey(key: string): string {
 /** Every group with its rows: the dictionary's, then the advanced ones. */
 export function parameterGroups(params: ChainParams, stats: Stats | null): ParamGroupView[] {
   const ctx = { params, stats };
-  const v830 = chainV830(params);
-  return PARAM_GROUPS.filter((g) => v830 || !g.v830).map((g) => {
+  return PARAM_GROUPS.map((g) => {
     const rows = [
-      ...PARAMETERS.filter((d) => d.group === g.group && (v830 || !d.v830)).map((d) => paramRow(d, ctx)),
+      ...PARAMETERS.filter((d) => d.group === g.group).map((d) => paramRow(d, ctx)),
       ...g.modules.flatMap((m) => advancedRows(m, params[m]?.params)),
     ];
     const changes = g.modules
