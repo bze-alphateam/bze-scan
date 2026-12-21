@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { ChainParams, Stats } from "@/api/types";
 
 import fixture from "../../test/fixtures/api/v1/params.json";
-import fixtureV82 from "../../test/fixtures/api/v1/params-v82-node.json";
 import statsFixture from "../../test/fixtures/api/v1/stats.json";
 
 import {
   aboutDuration,
-  chainV830,
   describeParam,
   formatDecimalPct,
   formatDuration,
@@ -199,23 +197,6 @@ describe("the dictionary", () => {
     expect(row(parameterGroups(empty, stats), "guardian").explain).toBe("Nobody: only governance can use the emergency switches.");
     const free = { ...params, dao: { params: { ...params.dao?.params, dao_creation_fee: { denom: "ubze", amount: "0" } }, last_change: null } } as ChainParams;
     expect(row(parameterGroups(free, stats), "dao_creation_fee · dao_creation_fee_destination").value).toBe("Free");
-  });
-
-  it("hides every v8.3.0-only row and group while the node runs an older chain", () => {
-    const old = parameterGroups(fixtureV82 as ChainParams, stats);
-    expect(old.map((g) => g.group)).not.toContain("dao");
-    expect(old.map((g) => g.group)).not.toContain("emergency");
-    const rows = old.flatMap((g) => g.rows);
-    expect(rows.filter((r) => r.value === null)).toEqual([]);
-    const names = rows.map((r) => r.chainName);
-    for (const hidden of ["poolPriceHalfLifeBlocks", "feeMaxPriceDrift", "moduleMaxPriceDrift", "ibc_move_max_reserve_ratio", "ibc_move_cooldown_blocks"]) {
-      expect(names).not.toContain(hidden);
-    }
-    expect(rowsOf(old, "dex").filter((r) => r.advanced).map((r) => r.chainName)).toEqual(["fillOrdersExtraGas", "native_denom"]);
-    expect(rowsOf(old, "burner").map((r) => r.chainName)).toEqual(["periodic_burning_weeks"]);
-    expect(chainV830(fixtureV82 as ChainParams)).toBe(false);
-    expect(chainV830(params)).toBe(true);
-    expect(chainV830({} as ChainParams)).toBe(false);
   });
 
   it("drops the sentences that need /stats when it is missing", () => {

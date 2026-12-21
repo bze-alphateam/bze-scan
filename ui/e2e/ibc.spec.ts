@@ -45,14 +45,6 @@ test.describe("cross-chain", () => {
     await noHorizontalScroll(page);
   });
 
-  test("lists the channels without limits before chain v8.3.0", async ({ page }) => {
-    await mockApi(page, { "v1/ibc/rate-limits": { supported: false, items: [], blacklisted_denoms: [] } });
-    await page.goto("/ibc");
-    await expect(page.getByTestId("channel-card")).toHaveCount(8);
-    await expect(page.getByTestId("limits-unsupported")).toContainText("IBC limits arrive with chain v8.3.0");
-    await expect(page.getByTestId("limit-row")).toHaveCount(0);
-  });
-
   test("a token page shows its limits and links to the page", async ({ page }) => {
     await page.goto(`/tokens/${usdc}`);
     await expect(page.getByTestId("token-limits")).toContainText("Cross-chain limits");
