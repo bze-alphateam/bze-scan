@@ -21,9 +21,7 @@ const DaoStateTimeout = 3 * time.Second
 
 // NewDaoState builds the live DAO reader and the treasury balances reader
 // over the local node's gRPC (NODE_GRPC_ADDR). The connection is lazy: a node
-// that is down fails the reads, not the start; a node that has not upgraded
-// to chain v8.3.0 answers Unimplemented, which the reader reports as not
-// supported. Call closeFn when done.
+// that is down fails the reads, not the start. Call closeFn when done.
 func NewDaoState(cfg *config.Config, codec *chain.Codec) (reader *daostate.Reader, treasury *chainstate.Reader, closeFn func(), err error) {
 	conn, err := grpcclient.Dial(grpcclient.Config{
 		Addr: cfg.NodeGRPCAddr, TLS: cfg.NodeGRPCTLS, Timeout: DaoStateTimeout,
