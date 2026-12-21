@@ -49,8 +49,7 @@ func (wallClock) Now() time.Time { return time.Now() }
 
 // Cached reads pool price averages from the node, each at most every TTL;
 // the last good read is served while the node fails. A pool the node does
-// not know (NotFound), or a node from before chain v8.3.0 (Unimplemented),
-// answers nil: no average. Safe for concurrent use.
+// not know (NotFound) answers nil: no average. Safe for concurrent use.
 type Cached struct {
 	node  Node
 	ttl   time.Duration
@@ -95,7 +94,7 @@ func (c *Cached) Average(ctx context.Context, poolID string) (*Average, error) {
 		switch status.Code(err) {
 		case codes.OK:
 			avg = &Average{AvgPrice: res.AvgPrice, LastHeight: res.LastHeight}
-		case codes.NotFound, codes.Unimplemented:
+		case codes.NotFound:
 			// no average: cached as such
 		default:
 			return nil, fmt.Errorf("pool price average of %s: %w", poolID, err)

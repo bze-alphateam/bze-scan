@@ -63,7 +63,7 @@ func serveEmergency(t *testing.T, state controller.EmergencyState, index control
 
 func TestEmergencyStateNamesDenomsChannelsAndGuardian(t *testing.T) {
 	s := &emergency.State{
-		Supported: true, Height: 10, Guardian: "bze1guardian", AutomationPaused: true,
+		Height: 10, Guardian: "bze1guardian", AutomationPaused: true,
 		ClosedChannels: []string{"channel-3"}, BlockedDenoms: []string{"ibc/AAA"},
 		DisabledMessages: []string{"/bze.tradebin.MsgCreateOrder"}, HaltedDenoms: []string{"factory/bze1x/utok"},
 		Plan: &emergency.Plan{Name: "emergency-halt-12", Height: 12, Info: "why", Emergency: true},
@@ -81,16 +81,6 @@ func TestEmergencyStateNamesDenomsChannelsAndGuardian(t *testing.T) {
 		"disabled_messages": ["/bze.tradebin.MsgCreateOrder"],
 		"halted_denoms": [{"denom": "factory/bze1x/utok", "symbol": "UTOK", "exponent": 6, "logo_url": null}],
 		"plan": {"name": "emergency-halt-12", "height": 12, "info": "why", "emergency": true}
-	}`, rec.Body.String())
-}
-
-func TestEmergencyStateOfAnOldNodeIsEmpty(t *testing.T) {
-	s := &emergency.State{Height: 3, ClosedChannels: []string{}, BlockedDenoms: []string{}, DisabledMessages: []string{}, HaltedDenoms: []string{}}
-	rec := serveEmergency(t, fakeEmergencyState{s: s}, &fakeEmergencyIndex{}, "/api/v1/emergency")
-
-	assert.JSONEq(t, `{
-		"supported": false, "height": 3, "active": false, "guardian": null, "automation_paused": false,
-		"closed_channels": [], "blocked_denoms": [], "disabled_messages": [], "halted_denoms": [], "plan": null
 	}`, rec.Body.String())
 }
 

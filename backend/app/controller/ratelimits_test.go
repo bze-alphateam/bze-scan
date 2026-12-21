@@ -87,7 +87,7 @@ func TestRateLimitsNamesDenomsAndChannelsAndFilters(t *testing.T) {
 		briefs:   map[string]repository.DenomBrief{"ubze": {Denom: "ubze", Symbol: &sym, Exponent: 6}},
 		channels: []repository.IBCChannel{{ChannelID: "channel-3", Counterparty: noble()}},
 	}
-	snap := &ratelimits.Snapshot{Supported: true, Blacklisted: []string{"ibc/X"},
+	snap := &ratelimits.Snapshot{Blacklisted: []string{"ibc/X"},
 		Limits: []ratelimits.Limit{rl("ubze", "channel-0"), rl("ubze", "channel-3"), rl("ibc/A", "channel-3")}}
 	e := rateLimitAPI(fakeLimits{snap: snap}, cat)
 
@@ -119,13 +119,6 @@ func TestRateLimitsNamesDenomsAndChannelsAndFilters(t *testing.T) {
 	assert.Equal(t, before, cat.calls, "no limit, no lookup")
 }
 
-func TestRateLimitsBeforeV830(t *testing.T) {
-	e := rateLimitAPI(fakeLimits{snap: &ratelimits.Snapshot{Blacklisted: []string{}}}, &fakeCatalog{})
-	rec, _ := getJSON(t, e, "/ibc/rate-limits")
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"supported":false,"items":[],"blacklisted_denoms":[]}`, rec.Body.String())
-}
-
 func TestRateLimitsNodeFailureIsBadGateway(t *testing.T) {
 	e := rateLimitAPI(fakeLimits{err: errors.New("down")}, &fakeCatalog{})
 	rec, _ := getJSON(t, e, "/ibc/rate-limits")
@@ -133,7 +126,7 @@ func TestRateLimitsNodeFailureIsBadGateway(t *testing.T) {
 }
 
 func TestRateLimitsDatabaseFailureIsAnError(t *testing.T) {
-	snap := &ratelimits.Snapshot{Supported: true, Limits: []ratelimits.Limit{rl("ubze", "channel-0")}}
+	snap := &ratelimits.Snapshot{Limits: []ratelimits.Limit{rl("ubze", "channel-0")}}
 	e := rateLimitAPI(fakeLimits{snap: snap}, &fakeCatalog{err: errors.New("db")})
 	rec, _ := getJSON(t, e, "/ibc/rate-limits")
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -152,7 +145,7 @@ func tokenWithLimits(limits controller.RateLimitReader, cat controller.RateLimit
 }
 
 func TestTokenCarriesItsRateLimits(t *testing.T) {
-	snap := &ratelimits.Snapshot{Supported: true,
+	snap := &ratelimits.Snapshot{
 		Limits: []ratelimits.Limit{rl("ubze", "channel-0"), rl(honeyDenom, "channel-3")}}
 	e := tokenWithLimits(fakeLimits{snap: snap}, &fakeCatalog{channels: []repository.IBCChannel{{ChannelID: "channel-3", Counterparty: noble()}}})
 	rec := get(t, e, "/api/v1/tokens/"+url.PathEscape(honeyDenom))
@@ -165,10 +158,9 @@ func TestTokenCarriesItsRateLimits(t *testing.T) {
 
 func TestTokenRateLimitsAreEmptyWhenThereAreNoneOrTheNodeFails(t *testing.T) {
 	for name, e := range map[string]*echo.Echo{
-		"not wired":   tokenWithLimits(nil, nil),
-		"none":        tokenWithLimits(fakeLimits{snap: &ratelimits.Snapshot{Supported: true}}, &fakeCatalog{}),
-		"unsupported": tokenWithLimits(fakeLimits{snap: &ratelimits.Snapshot{}}, &fakeCatalog{}),
-		"node down":   tokenWithLimits(fakeLimits{err: errors.New("down")}, &fakeCatalog{}),
+		"not wired": tokenWithLimits(nil, nil),
+		"none":      tokenWithLimits(fakeLimits{snap: &ratelimits.Snapshot{}}, &fakeCatalog{}),
+		"node down": tokenWithLimits(fakeLimits{err: errors.New("down")}, &fakeCatalog{}),
 	} {
 		rec := get(t, e, "/api/v1/tokens/"+url.PathEscape(honeyDenom))
 		require.Equal(t, http.StatusOK, rec.Code, name)

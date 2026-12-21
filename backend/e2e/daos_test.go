@@ -237,34 +237,6 @@ func TestDaoPageWithTheNodeDown(t *testing.T) {
 	assert.Empty(t, d.Treasury)
 }
 
-// Against a node before chain v8.3.0 (the fake node answers Unimplemented for
-// bze.dao): the set is quiet, the list is empty and not supported, a DAO's
-// live part is unavailable.
-func TestDaosAgainstANodeWithoutThem(t *testing.T) {
-	e := newSyncEnv(t)
-	for _, m := range []string{"Params", "Daos", "Dao", "DaoController"} {
-		e.grpc.SetResponse("dao", m, "", nil)
-	}
-	for _, id := range []string{"1", "2"} {
-		e.grpc.SetResponse("dao", "Dao", id, nil)
-		e.grpc.SetResponse("dao", "DaoController", id, nil)
-	}
-	code, _ := e.syncState(t)
-	require.Equal(t, 0, code, "an unsupported set is not a failed run")
-	assert.Equal(t, []string{"0"}, queryStrings(t, e.db, `SELECT count(*)::text FROM explorer.daos`))
-	assert.Empty(t, queryStrings(t, e.db, `SELECT last_error FROM explorer.sync_jobs WHERE job = 'daos' AND last_error IS NOT NULL`))
-
-	base := e.serveAPI(t)
-	list := into[dto.DaoList](t, fetch(t, base+"/daos"))
-	assert.False(t, list.Supported)
-	assert.Empty(t, list.Items)
-
-	indexTheDaos(t, e)
-	d := into[dto.Dao](t, fetch(t, base+"/daos/2"))
-	assert.Equal(t, "Stakers club", d.Name, "the indexed part answers")
-	assert.False(t, d.Live.Available)
-}
-
 // A DAO the state sync wrote first (no creation facts) gets them when its
 // creation is indexed: created_* and creator are filled, a name the sync
 // read stays, the event's name fills only an empty one; a reindex corrects a

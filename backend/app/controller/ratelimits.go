@@ -47,8 +47,7 @@ func NewRateLimitController(limits RateLimitReader, catalog RateLimitCatalog) *R
 
 // RateLimits serves GET /api/v1/ibc/rate-limits?denom&channel: every limit
 // (a few, so one page) with its usage in the current window, and the
-// blacklisted denoms. A node from before chain v8.3.0 answers supported
-// false and no items.
+// blacklisted denoms.
 func (h *RateLimitController) RateLimits(c *echo.Context) error {
 	ctx := c.Request().Context()
 	snap, err := h.limits.Snapshot(ctx)
@@ -63,7 +62,7 @@ func (h *RateLimitController) RateLimits(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.RateLimitList{Supported: snap.Supported, Items: items, BlacklistedDenoms: snap.Blacklisted})
+	return c.JSON(http.StatusOK, dto.RateLimitList{Supported: true, Items: items, BlacklistedDenoms: snap.Blacklisted})
 }
 
 // items names the limits keep selects.

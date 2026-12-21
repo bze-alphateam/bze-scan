@@ -289,17 +289,16 @@ func (h *DaoProposalController) weightDenom(ctx context.Context, daoID *int64, d
 	return dto.NewWeightDenom(denom, known), nil
 }
 
-// supported reports whether the node runs x/dao; false without a gRPC
-// address.
-func (h *DaoProposalController) supported(ctx context.Context) bool {
-	return h.live != nil && h.live.Supported(ctx)
+// supported is false only without a gRPC address.
+func (h *DaoProposalController) supported() bool {
+	return h.live != nil
 }
 
 // AllDaoProposals serves GET /api/v1/dao-proposals?status&cursor&limit: the
 // proposals of every DAO. status repeats; with status=voting alone the list
 // is the open proposals, soonest voting_end first (then id), otherwise
 // newest (highest id) first. Each item names its DAO. supported is false
-// while the node does not run x/dao yet.
+// only without a gRPC address.
 func (h *DaoProposalController) AllDaoProposals(c *echo.Context) error {
 	limit, err := parseLimit(c)
 	if err != nil {
@@ -332,7 +331,7 @@ func (h *DaoProposalController) AllDaoProposals(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	resp := dto.DaoProposalFeed{Items: make([]dto.DaoProposalFeedItem, 0, min(len(rows), limit)), Supported: h.supported(ctx)}
+	resp := dto.DaoProposalFeed{Items: make([]dto.DaoProposalFeedItem, 0, min(len(rows), limit)), Supported: h.supported()}
 	for i, p := range rows {
 		if i == limit {
 			next := dto.EncodeCursor(rows[i-1].ID)
@@ -370,7 +369,7 @@ func (h *DaoProposalController) VoterBallots(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	resp := dto.VoterBallotList{Items: make([]dto.VoterBallot, 0, min(len(rows), limit)), Supported: h.supported(ctx)}
+	resp := dto.VoterBallotList{Items: make([]dto.VoterBallot, 0, min(len(rows), limit)), Supported: h.supported()}
 	for i, b := range rows {
 		if i == limit {
 			next := dto.EncodeVoterBallotCursor(rows[i-1])

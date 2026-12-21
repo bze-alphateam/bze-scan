@@ -22,9 +22,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/node"
 )
@@ -94,11 +92,8 @@ type Plan struct {
 	Emergency bool
 }
 
-// State is every emergency switch at Height. Supported is false on a node
-// from before chain v8.3.0 (no guardian module): everything else is then
-// empty.
+// State is every emergency switch at Height.
 type State struct {
-	Supported        bool
 	Height           int64
 	Guardian         string
 	AutomationPaused bool
@@ -182,23 +177,18 @@ func (r *Reader) fresh() *State {
 	return nil
 }
 
-// read asks the node for every switch at its latest height. The guardian
-// params answer Unimplemented on a node from before v8.3.0: the state is
-// then unsupported and empty. Any other failure fails the whole read.
+// read asks the node for every switch at its latest height. Any failure
+// fails the whole read.
 func (r *Reader) read(ctx context.Context) (*State, error) {
 	st, _, err := r.deps.Node.Status(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("node status: %w", err)
 	}
-	s := &State{Supported: true, Height: st.LatestBlockHeight,
+	s := &State{Height: st.LatestBlockHeight,
 		ClosedChannels: []string{}, BlockedDenoms: []string{}, DisabledMessages: []string{}, HaltedDenoms: []string{}}
 	ctx = metadata.AppendToOutgoingContext(ctx, grpctypes.GRPCBlockHeightHeader, strconv.FormatInt(s.Height, 10))
 
 	params, err := r.deps.Guardian.Params(ctx, &guardiantypes.QueryParamsRequest{})
-	if status.Code(err) == codes.Unimplemented {
-		return &State{Height: s.Height, ClosedChannels: []string{}, BlockedDenoms: []string{},
-			DisabledMessages: []string{}, HaltedDenoms: []string{}}, nil
-	}
 	if err != nil {
 		return nil, fmt.Errorf("guardian params: %w", err)
 	}

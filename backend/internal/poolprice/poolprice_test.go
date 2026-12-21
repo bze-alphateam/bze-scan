@@ -61,13 +61,11 @@ func TestCachedReadsOncePerTTLAndServesTheLastOnFailure(t *testing.T) {
 	assert.Error(t, err, "nothing held for another pool")
 }
 
-func TestCachedNoAverageForNotFoundAndUnimplemented(t *testing.T) {
-	for _, code := range []codes.Code{codes.NotFound, codes.Unimplemented} {
-		node := &fakeNode{err: status.Error(code, "x")}
-		avg, err := poolprice.NewCached(node, 0, nil).Average(context.Background(), "p")
-		require.NoError(t, err, code.String())
-		assert.Nil(t, avg, code.String())
-	}
+func TestCachedNoAverageForNotFound(t *testing.T) {
+	node := &fakeNode{err: status.Error(codes.NotFound, "x")}
+	avg, err := poolprice.NewCached(node, 0, nil).Average(context.Background(), "p")
+	require.NoError(t, err)
+	assert.Nil(t, avg)
 }
 
 type fakePools struct {

@@ -303,7 +303,7 @@ type DaoProposalFeedItem struct {
 }
 
 // DaoProposalFeed is the response of GET /api/v1/dao-proposals. Supported is
-// false on a node that has not upgraded to chain v8.3.0.
+// false only when the backend has no gRPC address.
 type DaoProposalFeed struct {
 	Items      []DaoProposalFeedItem `json:"items"`
 	NextCursor *string               `json:"next_cursor"`
@@ -368,7 +368,7 @@ type VoterBallot struct {
 }
 
 // VoterBallotList is the response of GET /api/v1/dao-votes. Supported is false
-// on a node that has not upgraded to chain v8.3.0.
+// only when the backend has no gRPC address.
 type VoterBallotList struct {
 	Items      []VoterBallot `json:"items"`
 	NextCursor *string       `json:"next_cursor"`

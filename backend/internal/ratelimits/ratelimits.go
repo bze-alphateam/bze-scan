@@ -21,8 +21,6 @@ import (
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // DefaultTTL is how long Cached serves a read of the node.
@@ -81,9 +79,6 @@ type Limit struct {
 
 // Snapshot is every limit of the node and its blacklisted denoms.
 type Snapshot struct {
-	// Supported is false when the node does not have the module (it answers
-	// Unimplemented): before chain v8.3.0.
-	Supported   bool
 	Limits      []Limit
 	Blacklisted []string
 }
@@ -128,7 +123,6 @@ func New(query Query, ttl time.Duration, now func() time.Time) *Service {
 
 // read is what the node answered.
 type read struct {
-	supported   bool
 	limits      []ratelimittypes.RateLimit
 	blacklisted []string
 }
@@ -198,30 +192,19 @@ func (s *Service) cached(ctx context.Context) (*read, error) {
 
 func (s *Service) fetch(ctx context.Context) (*read, error) {
 	all, err := s.query.AllRateLimits(ctx, &ratelimittypes.QueryAllRateLimitsRequest{})
-	if status.Code(err) == codes.Unimplemented {
-		return &read{}, nil
-	}
 	if err != nil {
 		return nil, fmt.Errorf("rate limits: %w", err)
 	}
-	out := &read{supported: true, limits: all.RateLimits}
 	black, err := s.query.AllBlacklistedDenoms(ctx, &ratelimittypes.QueryAllBlacklistedDenomsRequest{})
-	switch {
-	case status.Code(err) == codes.Unimplemented:
-	case err != nil:
+	if err != nil {
 		return nil, fmt.Errorf("blacklisted denoms: %w", err)
-	default:
-		out.blacklisted = black.Denoms
 	}
-	return out, nil
+	return &read{limits: all.RateLimits, blacklisted: black.Denoms}, nil
 }
 
 // compute works the computed fields out of what the node answered at now.
 func compute(r *read, now time.Time) *Snapshot {
-	snap := &Snapshot{Supported: r.supported, Limits: make([]Limit, 0, len(r.limits)), Blacklisted: []string{}}
-	if !r.supported {
-		return snap
-	}
+	snap := &Snapshot{Limits: make([]Limit, 0, len(r.limits)), Blacklisted: []string{}}
 	snap.Blacklisted = append(snap.Blacklisted, r.blacklisted...)
 	for _, rl := range r.limits {
 		snap.Limits = append(snap.Limits, computeLimit(rl, now))
