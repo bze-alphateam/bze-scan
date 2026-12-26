@@ -49,7 +49,6 @@ const (
 	originLogo = "https://x/origin.png"
 	viaLogo    = "https://x/via.png"
 	chainLogo  = "https://x/chain.png"
-	valLogo    = "https://x/validator.jpg"
 )
 
 func sp(s string) *string { return &s }
@@ -102,16 +101,16 @@ func TestTheChainLogosOfTheIBCMappingsGoThroughTheSanitizer(t *testing.T) {
 	assert.Equal(t, sp(chainLogo), kept.Counterparty.LogoURL)
 }
 
-func TestTheValidatorLogoGoesThroughTheSanitizer(t *testing.T) {
-	row := repository.ValidatorSummary{OperatorAddress: "bzevaloper1x", LogoURL: sp(valLogo)}
-	assert.Equal(t, sp(valLogo), dto.NewValidator(row, keepLogos{}).LogoURL)
-	reject := &recordingLogos{reject: map[string]bool{valLogo: true}}
-	assert.Nil(t, dto.NewValidator(row, reject).LogoURL)
-	assert.Nil(t, dto.NewValidatorDetail(&repository.ValidatorDetail{ValidatorSummary: row}, nil, nil, nil, reject).LogoURL)
-	fame := dto.NewHallOfFame(&repository.HallOfFame{Members: []repository.ValidatorSummary{row}}, reject)
+// A validator's logo is Scan's own Keybase lookup: served as stored, with
+// no sanitiser in its path.
+func TestTheValidatorLogoIsServedAsStored(t *testing.T) {
+	keybase := "https://s3.amazonaws.com/keybase_processed_uploads/0b/c2/chaintools_360_360.jpg"
+	row := repository.ValidatorSummary{OperatorAddress: "bzevaloper1x", LogoURL: sp(keybase)}
+	assert.Equal(t, sp(keybase), dto.NewValidator(row).LogoURL)
+	assert.Equal(t, sp(keybase), dto.NewValidatorDetail(&repository.ValidatorDetail{ValidatorSummary: row}, nil, nil, nil).LogoURL)
+	fame := dto.NewHallOfFame(&repository.HallOfFame{Members: []repository.ValidatorSummary{row}})
 	require.Len(t, fame.Items, 1)
-	assert.Nil(t, fame.Items[0].LogoURL)
-	assert.Equal(t, []string{valLogo, valLogo, valLogo}, reject.seen())
+	assert.Equal(t, sp(keybase), fame.Items[0].LogoURL)
 }
 
 func TestTheRateLimitAndEmergencyDenomLogosGoThroughTheSanitizer(t *testing.T) {
@@ -139,7 +138,6 @@ func TestWithoutASanitizerNoLogoIsServed(t *testing.T) {
 	assert.Nil(t, sum.LogoURL)
 	assert.Nil(t, sum.OriginChain.LogoURL)
 	assert.Nil(t, sum.ViaChain.LogoURL)
-	assert.Nil(t, dto.NewValidator(repository.ValidatorSummary{LogoURL: sp(valLogo)}, nil).LogoURL)
 	assert.Nil(t, dto.NewIBCChannel(repository.IBCChannel{Counterparty: chainRow()}, nil).Counterparty.LogoURL)
 }
 

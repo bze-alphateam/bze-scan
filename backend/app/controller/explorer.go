@@ -473,7 +473,7 @@ func (h *ExplorerController) Validators(c *echo.Context) error {
 			resp.NextCursor = &next
 			break
 		}
-		resp.Items = append(resp.Items, dto.NewValidator(v, h.Logos))
+		resp.Items = append(resp.Items, dto.NewValidator(v))
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
 	return c.JSON(http.StatusOK, resp)
@@ -489,7 +489,7 @@ func (h *ExplorerController) HallOfFame(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.NewHallOfFame(fame, h.Logos))
+	return c.JSON(http.StatusOK, dto.NewHallOfFame(fame))
 }
 
 // Validator serves GET /api/v1/validators/{operator}: the validator, its
@@ -515,7 +515,7 @@ func (h *ExplorerController) Validator(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.NewValidatorDetail(v, blocks, events, votes, h.Logos))
+	return c.JSON(http.StatusOK, dto.NewValidatorDetail(v, blocks, events, votes))
 }
 
 // ValidatorBlocks serves GET /api/v1/validators/{operator}/blocks?cursor&limit:

@@ -455,10 +455,10 @@ func TestLoadLogoAllowedHosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{logourl.DefaultAllowedHosts}, cfg.LogoAllowedHosts, "blank is the default, never allow-all")
 
-	t.Setenv("LOGO_ALLOWED_HOSTS", "raw.githubusercontent.com, S3.amazonaws.com/keybase_processed_uploads/")
+	t.Setenv("LOGO_ALLOWED_HOSTS", "raw.githubusercontent.com, S3.amazonaws.com/bze-logos/")
 	cfg, err = config.Load()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"raw.githubusercontent.com", "s3.amazonaws.com/keybase_processed_uploads/"}, cfg.LogoAllowedHosts)
+	assert.Equal(t, []string{"raw.githubusercontent.com", "s3.amazonaws.com/bze-logos/"}, cfg.LogoAllowedHosts)
 
 	for _, bad := range []string{"https://raw.githubusercontent.com", "raw.githubusercontent.com:443", "raw.githubusercontent.com,",
 		"1.2.3.4", "s3.amazonaws.com/a/../b"} {

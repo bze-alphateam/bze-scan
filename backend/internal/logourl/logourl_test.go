@@ -10,8 +10,8 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
-// keybaseEntry is the entry that would allow the Keybase validator pictures.
-const keybaseEntry = "s3.amazonaws.com/keybase_processed_uploads/"
+// bucketEntry allows one bucket of a shared host, not the host.
+const bucketEntry = "s3.amazonaws.com/bze-logos/"
 
 const githubLogo = "https://raw.githubusercontent.com/cosmos/chain-registry/master/noble/images/stake.png"
 
@@ -34,8 +34,8 @@ func TestTheDefaultAllowsOnlyGitHubRawFiles(t *testing.T) {
 		got := a.Clean(githubLogo)
 		require.NotNil(t, got)
 		assert.Equal(t, githubLogo, *got, "kept unchanged")
-		assert.Nil(t, a.Clean("https://s3.amazonaws.com/keybase_processed_uploads/0b/x_360_360.jpg"),
-			"Keybase pictures are not in the default")
+		assert.Nil(t, a.Clean("https://s3.amazonaws.com/bze-logos/0b/x_360_360.jpg"),
+			"a shared host is not in the default")
 	}
 }
 
@@ -97,10 +97,10 @@ func TestUpperCaseSchemeAndHostMatchAndAreKeptAsWritten(t *testing.T) {
 }
 
 func TestAPathPrefixEntryAllowsOnlyInsideItsPrefix(t *testing.T) {
-	a := allowlist(t, "raw.githubusercontent.com", keybaseEntry)
+	a := allowlist(t, "raw.githubusercontent.com", bucketEntry)
 	for _, raw := range []string{
-		"https://s3.amazonaws.com/keybase_processed_uploads/0b/c2/x_360_360.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads/a/../b.jpg",
+		"https://s3.amazonaws.com/bze-logos/0b/c2/x_360_360.jpg",
+		"https://s3.amazonaws.com/bze-logos/a/../b.jpg",
 		githubLogo,
 	} {
 		got := a.Clean(raw)
@@ -109,26 +109,26 @@ func TestAPathPrefixEntryAllowsOnlyInsideItsPrefix(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"https://s3.amazonaws.com/other-bucket/x.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads_evil/x.jpg",
+		"https://s3.amazonaws.com/bze-logos_evil/x.jpg",
 		"https://s3.amazonaws.com/",
 		"https://s3.amazonaws.com",
-		"https://s3.amazonaws.com/keybase_processed_uploads/../other-bucket/x.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads/a/b/../../../other-bucket/x.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads/%2e%2e/other-bucket/x.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads/..%2fother-bucket/x.jpg",
-		"https://s3.amazonaws.com/keybase_processed_uploads/..\\other-bucket/x.jpg",
-		"https://s3.amazonaws.com:443/keybase_processed_uploads/x.jpg",
-		"http://s3.amazonaws.com/keybase_processed_uploads/x.jpg",
-		"https://bucket.s3.amazonaws.com/keybase_processed_uploads/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/../other-bucket/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/a/b/../../../other-bucket/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/%2e%2e/other-bucket/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/..%2fother-bucket/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/..\\other-bucket/x.jpg",
+		"https://s3.amazonaws.com:443/bze-logos/x.jpg",
+		"http://s3.amazonaws.com/bze-logos/x.jpg",
+		"https://bucket.s3.amazonaws.com/bze-logos/x.jpg",
 	} {
 		assert.Nil(t, a.Clean(raw), raw)
 	}
 }
 
 func TestParseListNormalisesEntries(t *testing.T) {
-	list, err := logourl.ParseList(" Raw.GitHubUserContent.com , " + keybaseEntry + ",S3.amazonaws.com/keybase_processed_uploads")
+	list, err := logourl.ParseList(" Raw.GitHubUserContent.com , " + bucketEntry + ",S3.amazonaws.com/bze-logos")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"raw.githubusercontent.com", keybaseEntry, keybaseEntry}, list)
+	assert.Equal(t, []string{"raw.githubusercontent.com", bucketEntry, bucketEntry}, list)
 }
 
 func TestMalformedEntriesAreErrors(t *testing.T) {

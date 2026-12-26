@@ -95,20 +95,22 @@ func TestValidatorLogosComeFromKeybaseOncePerDay(t *testing.T) {
 		WHERE operator_address = $1 AND logo_url = $2 AND logo_checked_at < now() - interval '24 hours'`, chainTools, chainToolsLogo))
 }
 
-// The Keybase picture is stored, but the default logo allowlist
-// (raw.githubusercontent.com only) does not hold the Keybase bucket, so the
-// API serves every validator logo as null.
-func TestTheValidatorsAPIServesKeybaseLogosAsNullUnderTheDefault(t *testing.T) {
+// The Keybase picture is served unchanged: Scan looks it up itself, so
+// validator logos are not run through the logo allowlist (whose default,
+// raw.githubusercontent.com, does not hold Keybase's S3 bucket).
+func TestTheValidatorsAPICarriesTheLogo(t *testing.T) {
 	e := newSyncEnv(t)
 	base := e.serve(t, h316)
 	waitFor(t, 10*time.Second, func() bool {
 		return e.count(t, `SELECT count(*) FROM explorer.validators WHERE logo_url IS NOT NULL`) == 1
 	}, "the logo")
-	assert.Equal(t, []string{chainToolsLogo}, queryStrings(t, e.db,
-		`SELECT logo_url FROM explorer.validators WHERE operator_address = $1`, chainTools), "stored as looked up")
 	page := getValidators(t, base, "?limit=100")
-	require.NotEmpty(t, page.Items)
 	for _, v := range page.Items {
-		assert.Nil(t, v.LogoURL, v.Moniker)
+		if v.OperatorAddress == chainTools {
+			require.NotNil(t, v.LogoURL)
+			assert.Equal(t, chainToolsLogo, *v.LogoURL)
+		} else {
+			assert.Nil(t, v.LogoURL, v.Moniker)
+		}
 	}
 }

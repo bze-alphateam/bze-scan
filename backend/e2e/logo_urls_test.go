@@ -103,9 +103,10 @@ func TestACreatorSetLogoIsServedOnlyOnAnAllowedHost(t *testing.T) {
 
 func ptrTo(s string) *string { return &s }
 
-// Rows written before the allowlist, or by an edited registry entry or a
-// Keybase user, are filtered when read: a hostile URL in the tables is
-// served as null on every route.
+// Rows written before the allowlist, or by an edited registry entry, are
+// filtered when read: a hostile URL in the token and chain tables is served
+// as null on every route. Validator logos (Scan's own Keybase lookup) are
+// not filtered.
 func TestHostileStoredLogosAreServedAsNull(t *testing.T) {
 	e := newSyncEnv(t)
 	code, out := e.syncState(t)
@@ -118,7 +119,6 @@ func TestHostileStoredLogosAreServedAsNull(t *testing.T) {
 		`UPDATE explorer.denoms SET logo_url = $1 WHERE denom = '` + vdlDenom + `'`,
 		`UPDATE explorer.registry_assets SET logos = NULL, logo_url = $1 WHERE chain_id = 'beezee-1' AND base = '` + vdlDenom + `'`,
 		`UPDATE explorer.chains SET logos = NULL, logo_url = $1 WHERE chain_id = 'noble-1'`,
-		`UPDATE explorer.validators SET logo_url = $1 WHERE operator_address = '` + chainTools + `'`,
 	} {
 		res, err := e.db.Exec(q, hostileLogo)
 		require.NoError(t, err, q)
@@ -126,14 +126,7 @@ func TestHostileStoredLogosAreServedAsNull(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int64(1), n, q)
 	}
-	kept := queryStrings(t, e.db, `SELECT operator_address FROM explorer.validators WHERE operator_address <> $1
-		ORDER BY operator_address LIMIT 1`, chainTools)
-	require.Len(t, kept, 1)
-	_, err := e.db.Exec(`UPDATE explorer.validators SET logo_url = $1 WHERE operator_address = $2`, githubLogo, kept[0])
-	require.NoError(t, err)
-
 	api := e.serveAPI(t)
-	base := strings.TrimSuffix(api, "/api/v1")
 
 	// /registry/assets: the asset's registry logo, the counterparty and
 	// route chain logos.
@@ -177,14 +170,4 @@ func TestHostileStoredLogosAreServedAsNull(t *testing.T) {
 		}
 	}
 	assert.Positive(t, nobleSeen, "a channel to Noble")
-
-	// /validators: a hostile logo is null, a GitHub one is served.
-	for _, v := range getValidators(t, base, "?limit=100").Items {
-		switch v.OperatorAddress {
-		case chainTools:
-			assert.Nil(t, v.LogoURL)
-		case kept[0]:
-			assert.Equal(t, ptrTo(githubLogo), v.LogoURL)
-		}
-	}
 }

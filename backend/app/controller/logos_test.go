@@ -9,6 +9,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // keepLogos is a logourl.Sanitizer that serves every logo.
@@ -21,14 +22,14 @@ type noLogos struct{}
 
 func (noLogos) Clean(string) *string { return nil }
 
-func TestTheValidatorRoutesServeOnlyTheLogosTheSanitizerKeeps(t *testing.T) {
-	rec := get(t, newAPIWith(validatorPage(), noLogos{}), "/validators/"+valoper)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Nil(t, decode[dto.ValidatorDetail](t, rec).LogoURL)
-
-	rec = get(t, newAPIWith(validatorPage(), nil), "/validators/"+valoper)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Nil(t, decode[dto.ValidatorDetail](t, rec).LogoURL, "no sanitiser serves no logo")
+// A validator's logo is Scan's own Keybase lookup: served as stored,
+// whatever the sanitiser.
+func TestTheValidatorRoutesServeTheLogoAsStored(t *testing.T) {
+	for _, logos := range []logourl.Sanitizer{noLogos{}, nil} {
+		rec := get(t, newAPIWith(validatorPage(), logos), "/validators/"+valoper)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, strp("https://x/chaintools.jpg"), decode[dto.ValidatorDetail](t, rec).LogoURL)
+	}
 }
 
 func TestTheIBCRoutesServeOnlyTheChainLogosTheSanitizerKeeps(t *testing.T) {

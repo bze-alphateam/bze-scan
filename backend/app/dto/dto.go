@@ -302,9 +302,9 @@ type RecentVotes struct {
 // outside the active set, so the figure would be stale. It is null too
 // while a slash or jail lies within the signing window: the jail reset the
 // count, so the figure would cover only the blocks since the unjail.
-//
-// logos decides its logo.
-func NewValidator(v repository.ValidatorSummary, logos logourl.Sanitizer) Validator {
+// LogoURL is served as stored: Scan looks it up from Keybase itself, so it
+// is not run through the logo allowlist.
+func NewValidator(v repository.ValidatorSummary) Validator {
 	var up *string
 	if v.Status == "bonded" && !v.Jailed && !v.JailedInWindow {
 		up = uptime(v.MissedBlocks, v.SignedBlocksWindow)
@@ -312,7 +312,7 @@ func NewValidator(v repository.ValidatorSummary, logos logourl.Sanitizer) Valida
 	return Validator{
 		Rank: v.Rank, Moniker: v.Moniker, OperatorAddress: v.OperatorAddress, Tokens: v.Tokens,
 		VotingPowerPct: v.VotingPowerPct, CommissionRate: v.CommissionRate, Jailed: v.Jailed, Status: v.Status,
-		Uptime: up, LogoURL: logo(logos, v.LogoURL),
+		Uptime: up, LogoURL: v.LogoURL,
 		MissedBlocks: v.MissedBlocks, SignedBlocksWindow: v.SignedBlocksWindow,
 		RecentVotes:  RecentVotes{Voted: v.RecentVotes, Of: v.RecentProposals},
 		Offline:      offline(v.MissedInARow),
@@ -375,9 +375,8 @@ type HallOfFameUpgrade struct {
 	Name   string `json:"name"`
 }
 
-// NewHallOfFame maps the Hall of Fame and its rule; logos decides the
-// members' logos.
-func NewHallOfFame(h *repository.HallOfFame, logos logourl.Sanitizer) HallOfFame {
+// NewHallOfFame maps the Hall of Fame and its rule.
+func NewHallOfFame(h *repository.HallOfFame) HallOfFame {
 	out := HallOfFame{
 		List: List[Validator]{Items: make([]Validator, 0, len(h.Members))},
 		Rules: HallOfFameRules{
@@ -391,7 +390,7 @@ func NewHallOfFame(h *repository.HallOfFame, logos logourl.Sanitizer) HallOfFame
 		out.Rules.Upgrade = &HallOfFameUpgrade{Height: h.Upgrade.Height, Name: h.Upgrade.Name}
 	}
 	for _, v := range h.Members {
-		out.Items = append(out.Items, NewValidator(v, logos))
+		out.Items = append(out.Items, NewValidator(v))
 	}
 	return out
 }
@@ -467,12 +466,11 @@ type ValidatorVote struct {
 	Time       time.Time       `json:"time"`
 }
 
-// NewValidatorDetail maps a validator row with its blocks, events and votes;
-// logos decides its logo.
+// NewValidatorDetail maps a validator row with its blocks, events and votes.
 func NewValidatorDetail(v *repository.ValidatorDetail, blocks []repository.BlockSummary,
-	events []repository.ValidatorEvent, votes []repository.ValidatorVote, logos logourl.Sanitizer) ValidatorDetail {
+	events []repository.ValidatorEvent, votes []repository.ValidatorVote) ValidatorDetail {
 	out := ValidatorDetail{
-		Validator:      NewValidator(v.ValidatorSummary, logos),
+		Validator:      NewValidator(v.ValidatorSummary),
 		AccountAddress: v.AccountAddress, ConsensusAddress: v.ConsensusAddress, ConsensusPubkey: v.ConsensusPubkey,
 		Identity: v.Identity, Website: v.Website, SecurityContact: v.SecurityContact, Details: v.Details,
 		Tombstoned: v.Tombstoned, JailedUntil: utc(v.JailedUntil), DelegatorShares: v.DelegatorShares,

@@ -10,22 +10,22 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/config"
 )
 
-const keybaseLogo = "https://s3.amazonaws.com/keybase_processed_uploads/0b/c2/chaintools_360_360.jpg"
+const bucketLogo = "https://s3.amazonaws.com/bze-logos/0b/c2/token.png"
 
 func TestTheLogoSanitizerDefaultsToGitHubOnly(t *testing.T) {
 	logos, err := serve.NewLogoSanitizer(&config.Config{})
 	require.NoError(t, err)
 	gh := "https://raw.githubusercontent.com/cosmos/chain-registry/master/noble/images/stake.png"
 	assert.Equal(t, &gh, logos.Clean(gh))
-	assert.Nil(t, logos.Clean(keybaseLogo), "Keybase is not in the default")
+	assert.Nil(t, logos.Clean(bucketLogo), "another host is not in the default")
 }
 
 func TestTheLogoSanitizerTakesTheConfiguredHosts(t *testing.T) {
 	logos, err := serve.NewLogoSanitizer(&config.Config{LogoAllowedHosts: []string{
-		"raw.githubusercontent.com", "s3.amazonaws.com/keybase_processed_uploads/",
+		"raw.githubusercontent.com", "s3.amazonaws.com/bze-logos/",
 	}})
 	require.NoError(t, err)
-	kb := keybaseLogo
+	kb := bucketLogo
 	assert.Equal(t, &kb, logos.Clean(kb))
 	assert.Nil(t, logos.Clean("https://s3.amazonaws.com/other-bucket/x.jpg"))
 

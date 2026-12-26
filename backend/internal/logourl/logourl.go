@@ -1,7 +1,7 @@
-// Package logourl decides which logo URLs the API may serve. Logos come from
-// third parties (a token creator's bank metadata, a chain registry entry, a
-// validator's Keybase picture), and every client that renders one makes its
-// user's browser or app fetch that host. A URL is served only when it is
+// Package logourl decides which token and chain logo URLs the API may serve.
+// Those logos come from third parties (a token creator's bank metadata, a
+// chain registry entry), and every client that renders one makes its user's
+// browser or app fetch that host. A URL is served only when it is
 // https on an allowlisted host; anything else is served as null, so clients
 // show their fallback.
 package logourl
@@ -18,8 +18,8 @@ import (
 
 // DefaultAllowedHosts is the allowlist LOGO_ALLOWED_HOSTS defaults to: the
 // one place to add a trusted logo host. Entries are comma-separated, each a
-// host or a host/path-prefix (for example the Keybase pictures bucket,
-// s3.amazonaws.com/keybase_processed_uploads/ — never a bare shared host).
+// host or a host/path-prefix (for example one bucket of a shared host,
+// s3.amazonaws.com/bze-logos/ — never the bare shared host).
 const DefaultAllowedHosts = "raw.githubusercontent.com"
 
 // MaxLength is the longest logo URL served, in bytes.
