@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // List is the shape of every list response. NextCursor is null on the last
@@ -301,7 +302,9 @@ type RecentVotes struct {
 // outside the active set, so the figure would be stale. It is null too
 // while a slash or jail lies within the signing window: the jail reset the
 // count, so the figure would cover only the blocks since the unjail.
-func NewValidator(v repository.ValidatorSummary) Validator {
+//
+// logos decides its logo.
+func NewValidator(v repository.ValidatorSummary, logos logourl.Sanitizer) Validator {
 	var up *string
 	if v.Status == "bonded" && !v.Jailed && !v.JailedInWindow {
 		up = uptime(v.MissedBlocks, v.SignedBlocksWindow)
@@ -309,7 +312,7 @@ func NewValidator(v repository.ValidatorSummary) Validator {
 	return Validator{
 		Rank: v.Rank, Moniker: v.Moniker, OperatorAddress: v.OperatorAddress, Tokens: v.Tokens,
 		VotingPowerPct: v.VotingPowerPct, CommissionRate: v.CommissionRate, Jailed: v.Jailed, Status: v.Status,
-		Uptime: up, LogoURL: v.LogoURL,
+		Uptime: up, LogoURL: logo(logos, v.LogoURL),
 		MissedBlocks: v.MissedBlocks, SignedBlocksWindow: v.SignedBlocksWindow,
 		RecentVotes:  RecentVotes{Voted: v.RecentVotes, Of: v.RecentProposals},
 		Offline:      offline(v.MissedInARow),
@@ -372,8 +375,9 @@ type HallOfFameUpgrade struct {
 	Name   string `json:"name"`
 }
 
-// NewHallOfFame maps the Hall of Fame and its rule.
-func NewHallOfFame(h *repository.HallOfFame) HallOfFame {
+// NewHallOfFame maps the Hall of Fame and its rule; logos decides the
+// members' logos.
+func NewHallOfFame(h *repository.HallOfFame, logos logourl.Sanitizer) HallOfFame {
 	out := HallOfFame{
 		List: List[Validator]{Items: make([]Validator, 0, len(h.Members))},
 		Rules: HallOfFameRules{
@@ -387,7 +391,7 @@ func NewHallOfFame(h *repository.HallOfFame) HallOfFame {
 		out.Rules.Upgrade = &HallOfFameUpgrade{Height: h.Upgrade.Height, Name: h.Upgrade.Name}
 	}
 	for _, v := range h.Members {
-		out.Items = append(out.Items, NewValidator(v))
+		out.Items = append(out.Items, NewValidator(v, logos))
 	}
 	return out
 }
@@ -463,11 +467,12 @@ type ValidatorVote struct {
 	Time       time.Time       `json:"time"`
 }
 
-// NewValidatorDetail maps a validator row with its blocks, events and votes.
+// NewValidatorDetail maps a validator row with its blocks, events and votes;
+// logos decides its logo.
 func NewValidatorDetail(v *repository.ValidatorDetail, blocks []repository.BlockSummary,
-	events []repository.ValidatorEvent, votes []repository.ValidatorVote) ValidatorDetail {
+	events []repository.ValidatorEvent, votes []repository.ValidatorVote, logos logourl.Sanitizer) ValidatorDetail {
 	out := ValidatorDetail{
-		Validator:      NewValidator(v.ValidatorSummary),
+		Validator:      NewValidator(v.ValidatorSummary, logos),
 		AccountAddress: v.AccountAddress, ConsensusAddress: v.ConsensusAddress, ConsensusPubkey: v.ConsensusPubkey,
 		Identity: v.Identity, Website: v.Website, SecurityContact: v.SecurityContact, Details: v.Details,
 		Tombstoned: v.Tombstoned, JailedUntil: utc(v.JailedUntil), DelegatorShares: v.DelegatorShares,
@@ -610,8 +615,10 @@ func newFirstMessage(m *repository.FirstMessage) *FirstMessage {
 }
 
 // NewTx maps a transaction with its messages, transfers, order book
-// outcome and cross-chain transfers.
-func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.TxDex, ibc []repository.IBCTransfer) Tx {
+// outcome and cross-chain transfers; logos decides the counterparties'
+// logos.
+func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.TxDex, ibc []repository.IBCTransfer,
+	logos logourl.Sanitizer) Tx {
 	out := Tx{
 		TxSummary: NewTxSummary(t.TxSummary),
 		Code:      t.Code, Codespace: t.Codespace, ErrorLog: t.ErrorLog, GasWanted: t.GasWanted, GasUsed: t.GasUsed,
@@ -619,7 +626,7 @@ func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.Tx
 		Messages:     make([]Message, 0, len(t.Messages)),
 		Transfers:    NewTransfers(transfers),
 		Dex:          NewTxDex(dex),
-		IBCTransfers: NewTxIBCTransfers(ibc),
+		IBCTransfers: NewTxIBCTransfers(ibc, logos),
 	}
 	if len(t.Messages) > 0 && t.Messages[0].MsgIndex == 0 && out.FirstMessage == nil {
 		m := t.Messages[0]

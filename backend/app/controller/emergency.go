@@ -9,6 +9,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
 	"github.com/bze-alphateam/bze-scan/backend/internal/emergency"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // EmergencyState reads the emergency switches live from the node;
@@ -30,6 +31,8 @@ type EmergencyIndex interface {
 type EmergencyController struct {
 	state EmergencyState
 	index EmergencyIndex
+	// Logos decides which logo URLs are served; nil serves none.
+	Logos logourl.Sanitizer
 }
 
 // NewEmergencyController returns a controller over the live state and the
@@ -61,7 +64,7 @@ func (h *EmergencyController) State(c *echo.Context) error {
 		}
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.NewEmergency(s, denoms, channels, label))
+	return c.JSON(http.StatusOK, dto.NewEmergency(s, denoms, channels, label, h.Logos))
 }
 
 // Actions serves GET /api/v1/emergency/actions?cursor&limit: the emergency

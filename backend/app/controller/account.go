@@ -15,6 +15,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chainstate"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/openorders"
 )
 
@@ -78,6 +79,8 @@ type AccountController struct {
 	repo       AccountReader
 	live       AccountState
 	openOrders OpenOrdersReader
+	// Logos decides which logo URLs are served; nil serves none.
+	Logos logourl.Sanitizer
 }
 
 // NewAccountController returns a controller reading the explorer tables

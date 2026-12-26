@@ -8,6 +8,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chainregistry"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync/denoms"
 )
 
@@ -52,15 +53,19 @@ type builder struct {
 	// shadowed holds the multi-hop IBC denoms whose origin also arrives
 	// directly.
 	shadowed map[string]bool
+	// logos decides which registry and metadata logos are served; nil
+	// serves none.
+	logos logourl.Sanitizer
 }
 
 // build maps every denom of t; the list is ordered by kind (native,
-// factory, IBC, LP), then denom.
-func build(t *Tables, cur Curation, bzeChainID string) []Asset {
+// factory, IBC, LP), then denom. Every logo but the native coin's passes
+// logos.
+func build(t *Tables, cur Curation, bzeChainID string, logos logourl.Sanitizer) []Asset {
 	b := &builder{
 		bze: bzeChainID, flags: cur.flags(), chains: map[string]Chain{}, byName: map[string]string{},
 		assets: map[[2]string]*RegistryAsset{}, channels: map[string]Channel{}, canonical: map[string]string{},
-		direct: map[[2]string]bool{}, shadowed: map[string]bool{},
+		direct: map[[2]string]bool{}, shadowed: map[string]bool{}, logos: logos,
 	}
 	for _, c := range t.Chains {
 		b.chains[c.ChainID] = c
@@ -195,7 +200,7 @@ func (b *builder) asset(d Denom) Asset {
 	}
 	a.Name, a.Ticker, a.Decimals = chain.BondDenomName, chain.BondDenomSymbol, chain.BondDenomExponent
 	if r := b.assets[[2]string{b.bze, d.Denom}]; r != nil {
-		fromOwnRegistry(&a, r)
+		b.fromOwnRegistry(&a, r)
 	}
 	a.Logo = ptr(BZECircleLogo)
 	a.Verified = true
@@ -207,26 +212,27 @@ func (b *builder) asset(d Denom) Asset {
 // bank metadata.
 func (b *builder) ownOrMetadata(a *Asset, d Denom) {
 	if r := b.assets[[2]string{b.bze, d.Denom}]; r != nil {
-		fromOwnRegistry(a, r)
+		b.fromOwnRegistry(a, r)
 		return
 	}
-	fromMetadata(a, d.Metadata)
+	b.fromMetadata(a, d.Metadata)
 }
 
 // fromOwnRegistry fills a from an entry of BZE's own registry asset list:
 // the ticker is the display unit upper-cased.
-func fromOwnRegistry(a *Asset, r *RegistryAsset) {
+func (b *builder) fromOwnRegistry(a *Asset, r *RegistryAsset) {
 	a.Name = r.Name
 	a.Ticker = strings.ToUpper(r.Display)
 	a.Decimals = exponent(r)
-	a.Logo = registryLogo(r.Logos, r.LogoURL)
+	a.Logo = b.registryLogo(r.Logos, r.LogoURL)
 	a.Description = optional(r.Description)
 }
 
 // fromMetadata fills a from bank metadata: its name, its symbol (then its
 // display unit's denom) upper-cased as ticker, the display unit's exponent,
-// its URI as logo and its description; the fields it lacks stay.
-func fromMetadata(a *Asset, raw json.RawMessage) {
+// its URI as logo (null unless logos serves it) and its description; the
+// fields it lacks stay.
+func (b *builder) fromMetadata(a *Asset, raw json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
@@ -254,7 +260,7 @@ func fromMetadata(a *Asset, raw json.RawMessage) {
 		a.Description = ptr(md.Description)
 	}
 	if md.URI != "" {
-		a.Logo = ptr(md.URI)
+		a.Logo = b.logo(md.URI)
 	}
 	for _, u := range md.DenomUnits {
 		if u.Denom == md.Display {
@@ -320,10 +326,10 @@ func (b *builder) ibc(d Denom) Asset {
 		a.Name = reg.Name
 		a.Ticker = strings.ToUpper(reg.Symbol)
 		a.Decimals = exponent(reg)
-		a.Logo = registryLogo(reg.Logos, reg.LogoURL)
+		a.Logo = b.registryLogo(reg.Logos, reg.LogoURL)
 		a.Verified = b.isCanonical(ch) && !b.shadowed[d.Denom] && !d.Halted
 	case own != nil:
-		fromOwnRegistry(&a, own)
+		b.fromOwnRegistry(&a, own)
 	default:
 		fromUnknown(&a, d.IBCBaseDenom)
 	}
@@ -449,7 +455,7 @@ func (b *builder) chainInfo(chainID string) ChainInfo {
 		return info
 	}
 	info.ChainName, info.PrettyName, info.Bech32Prefix = optional(c.Name), c.PrettyName, optional(c.Bech32Prefix)
-	info.Logo = registryLogo(c.Logos, c.LogoURL)
+	info.Logo = b.registryLogo(c.Logos, c.LogoURL)
 	if c.REST != nil {
 		info.REST = c.REST
 	}
@@ -461,12 +467,20 @@ func (b *builder) chainInfo(chainID string) ChainInfo {
 
 // registryLogo is the SVG-first logo, else the stored PNG-first one (a row
 // the registry set has not refetched since logos were kept apart); nil
-// without.
-func registryLogo(l chainregistry.Logos, fallback string) *string {
+// without, or when logos does not serve it.
+func (b *builder) registryLogo(l chainregistry.Logos, fallback string) *string {
 	if u := l.SVGFirst(); u != "" {
-		return &u
+		return b.logo(u)
 	}
-	return optional(fallback)
+	return b.logo(fallback)
+}
+
+// logo is raw as logos serves it; nil for an empty raw or without logos.
+func (b *builder) logo(raw string) *string {
+	if raw == "" || b.logos == nil {
+		return nil
+	}
+	return b.logos.Clean(raw)
 }
 
 // exponent is a registry asset's display exponent, 0 when unknown.

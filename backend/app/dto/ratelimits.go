@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/ratelimits"
 )
 
@@ -60,11 +61,13 @@ func newRateLimitDirection(d ratelimits.Direction) RateLimitDirection {
 }
 
 // NewRateLimit maps a limit with its denom's brief (zero when the denom is
-// not known) and its channel's counterparty (zero when the channel is not).
-func NewRateLimit(l ratelimits.Limit, denom repository.DenomBrief, counterparty repository.Chain) RateLimit {
+// not known) and its channel's counterparty (zero when the channel is not);
+// logos decides both logos.
+func NewRateLimit(l ratelimits.Limit, denom repository.DenomBrief, counterparty repository.Chain,
+	logos logourl.Sanitizer) RateLimit {
 	return RateLimit{
-		Denom: l.Denom, Symbol: denom.Symbol, Exponent: denom.Exponent, LogoURL: denom.LogoURL,
-		ChannelID: l.ChannelID, Counterparty: newChain(counterparty),
+		Denom: l.Denom, Symbol: denom.Symbol, Exponent: denom.Exponent, LogoURL: logo(logos, denom.LogoURL),
+		ChannelID: l.ChannelID, Counterparty: newChain(counterparty, logos),
 		WindowHours: l.WindowHours, NextReset: l.NextReset,
 		ChannelValue: l.ChannelValue.String(), Inflow: l.Inflow.String(), Outflow: l.Outflow.String(),
 		Send: newRateLimitDirection(l.Send), Recv: newRateLimitDirection(l.Recv),

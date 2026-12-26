@@ -135,7 +135,7 @@ func (s *fakeSource) set(t *assets.Tables, fail error) {
 
 func newList(t *testing.T, src assets.Source, cur assets.Curation) *assets.List {
 	t.Helper()
-	return assets.New(assets.Config{}, assets.Deps{Source: src, Curation: cur, ChainID: "beezee-1"})
+	return assets.New(assets.Config{}, assets.Deps{Source: src, Curation: cur, ChainID: "beezee-1", Logos: &fakeLogos{}})
 }
 
 // built builds tables once and returns the assets by denom, decoded from

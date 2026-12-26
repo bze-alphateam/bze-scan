@@ -19,6 +19,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/classify"
 	"github.com/bze-alphateam/bze-scan/backend/internal/labels"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // Page sizes of the list routes.
@@ -132,6 +133,8 @@ const (
 type ExplorerController struct {
 	repo  ExplorerReader
 	stats StatsReader
+	// Logos decides which logo URLs are served; nil serves none.
+	Logos logourl.Sanitizer
 }
 
 // NewExplorerController returns a controller reading from repo; stats
@@ -426,7 +429,7 @@ func (h *ExplorerController) Tx(c *echo.Context) error {
 		cache = CacheNoStore
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, cache)
-	return c.JSON(http.StatusOK, dto.NewTx(t, transfers, dex, ibc))
+	return c.JSON(http.StatusOK, dto.NewTx(t, transfers, dex, ibc, h.Logos))
 }
 
 // Validators serves GET
@@ -470,7 +473,7 @@ func (h *ExplorerController) Validators(c *echo.Context) error {
 			resp.NextCursor = &next
 			break
 		}
-		resp.Items = append(resp.Items, dto.NewValidator(v))
+		resp.Items = append(resp.Items, dto.NewValidator(v, h.Logos))
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
 	return c.JSON(http.StatusOK, resp)
@@ -486,7 +489,7 @@ func (h *ExplorerController) HallOfFame(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.NewHallOfFame(fame))
+	return c.JSON(http.StatusOK, dto.NewHallOfFame(fame, h.Logos))
 }
 
 // Validator serves GET /api/v1/validators/{operator}: the validator, its
@@ -512,7 +515,7 @@ func (h *ExplorerController) Validator(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	return c.JSON(http.StatusOK, dto.NewValidatorDetail(v, blocks, events, votes))
+	return c.JSON(http.StatusOK, dto.NewValidatorDetail(v, blocks, events, votes, h.Logos))
 }
 
 // ValidatorBlocks serves GET /api/v1/validators/{operator}/blocks?cursor&limit:

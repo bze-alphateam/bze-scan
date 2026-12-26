@@ -9,6 +9,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/ratelimits"
 )
 
@@ -38,6 +39,8 @@ type RateLimitCatalog interface {
 type RateLimitController struct {
 	limits  RateLimitReader
 	catalog RateLimitCatalog
+	// Logos decides which logo URLs are served; nil serves none.
+	Logos logourl.Sanitizer
 }
 
 // NewRateLimitController returns a controller over limits and catalog.
@@ -100,7 +103,7 @@ func (h *RateLimitController) items(ctx context.Context, limits []ratelimits.Lim
 		}
 	}
 	for _, l := range picked {
-		out = append(out, dto.NewRateLimit(l, briefs[l.Denom], counterparty[l.ChannelID]))
+		out = append(out, dto.NewRateLimit(l, briefs[l.Denom], counterparty[l.ChannelID], h.Logos))
 	}
 	return out, nil
 }

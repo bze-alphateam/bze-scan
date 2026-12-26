@@ -7,6 +7,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // IBCDirections are the direction filters of an account's cross-chain
@@ -75,17 +76,18 @@ type IBCChannel struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
-func newChain(c repository.Chain) Chain {
-	return Chain{ChainID: c.ChainID, PrettyName: c.PrettyName, LogoURL: c.LogoURL,
+func newChain(c repository.Chain, logos logourl.Sanitizer) Chain {
+	return Chain{ChainID: c.ChainID, PrettyName: c.PrettyName, LogoURL: logo(logos, c.LogoURL),
 		ExplorerAccountURL: c.ExplorerAccountURL, ExplorerTxURL: c.ExplorerTxURL}
 }
 
-// NewIBCTransfer maps an ibc_transfers row.
-func NewIBCTransfer(t repository.IBCTransfer) IBCTransfer {
+// NewIBCTransfer maps an ibc_transfers row; logos decides the
+// counterparty's logo.
+func NewIBCTransfer(t repository.IBCTransfer, logos logourl.Sanitizer) IBCTransfer {
 	return IBCTransfer{
 		ChannelID: t.ChannelID, Sequence: t.Sequence, Direction: t.Direction, Status: t.Status, Expired: t.Expired,
 		Sender: t.Sender, Receiver: t.Receiver, Denom: t.Denom, Amount: t.Amount, Memo: t.Memo,
-		Counterparty: newChain(t.Counterparty), CreatedHeight: t.CreatedHeight, CreatedTxHash: t.CreatedTxHash,
+		Counterparty: newChain(t.Counterparty, logos), CreatedHeight: t.CreatedHeight, CreatedTxHash: t.CreatedTxHash,
 		CreatedTime: t.CreatedTime.UTC(), TimeoutHeight: t.TimeoutHeight, TimeoutTime: utc(t.TimeoutTime),
 		ResultHeight: t.ResultHeight, ResultTxHash: t.ResultTxHash, ResultTime: utc(t.ResultTime), AckError: t.AckError,
 	}
@@ -93,22 +95,23 @@ func NewIBCTransfer(t repository.IBCTransfer) IBCTransfer {
 
 // NewTxIBCTransfers maps a transaction's cross-chain transfers; none is
 // null.
-func NewTxIBCTransfers(rows []repository.IBCTransfer) []IBCTransfer {
+func NewTxIBCTransfers(rows []repository.IBCTransfer, logos logourl.Sanitizer) []IBCTransfer {
 	if len(rows) == 0 {
 		return nil
 	}
 	out := make([]IBCTransfer, 0, len(rows))
 	for _, t := range rows {
-		out = append(out, NewIBCTransfer(t))
+		out = append(out, NewIBCTransfer(t, logos))
 	}
 	return out
 }
 
-// NewIBCChannel maps an ibc_channels row.
-func NewIBCChannel(c repository.IBCChannel) IBCChannel {
+// NewIBCChannel maps an ibc_channels row; logos decides the counterparty's
+// logo.
+func NewIBCChannel(c repository.IBCChannel, logos logourl.Sanitizer) IBCChannel {
 	return IBCChannel{
 		ChannelID: c.ChannelID, PortID: c.PortID, State: c.State, ClientStatus: c.ClientStatus, ClientID: c.ClientID, ConnectionID: c.ConnectionID,
-		CounterpartyChannelID: c.CounterpartyChannelID, Counterparty: newChain(c.Counterparty),
+		CounterpartyChannelID: c.CounterpartyChannelID, Counterparty: newChain(c.Counterparty, logos),
 		EscrowAddress: chain.EscrowAddress(c.PortID, c.ChannelID), UpdatedAt: c.UpdatedAt.UTC(),
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bze-alphateam/bze-scan/backend/config"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/marketmerge"
 )
 
@@ -19,7 +20,7 @@ var configVars = []string{"HTTP_ADDR", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL"
 	"RAW_CACHE_MAX_ENTRIES", "RAW_CACHE_TTL",
 	"BACKFILL_ENABLED", "BACKFILL_FLOOR", "BACKFILL_WORKERS", "BACKFILL_BATCH", "BACKFILL_QUIET", "BACKFILL_RATE_LIMIT",
 	"PRICE_CHANGE_MARKET", "USDC_DENOM", "CHAIN_REGISTRY_API_URL", "CHAIN_REGISTRY_RAW_URL", "DEBUG_ADDR", "KEYBASE_URL",
-	"COINGECKO_HOST", "COINGECKO_MERGED_MARKETS", "MEDIUM_FEED_URL",
+	"COINGECKO_HOST", "COINGECKO_MERGED_MARKETS", "MEDIUM_FEED_URL", "LOGO_ALLOWED_HOSTS",
 	"HALT_WATCH_ENABLED", "HALT_WATCH_INTERVAL", "UPGRADE_RECOVERY_WINDOW",
 	"SINK_RETENTION", "SINK_CLEANUP_INTERVAL", "SINK_CLEANUP_BATCH"}
 
@@ -52,6 +53,7 @@ func TestLoadDefaults(t *testing.T) {
 		CoinGeckoHost:       "https://api.coingecko.com",
 		MediumFeedURL:       "https://medium.com/feed/bzedge-community",
 		KeybaseURL:          "https://keybase.io/_/api/1.0/user/lookup.json",
+		LogoAllowedHosts:    []string{"raw.githubusercontent.com"},
 		HaltWatchEnabled:    true, HaltWatchInterval: 5 * time.Second, UpgradeRecoveryWindow: 10_000,
 		SinkCleanupInterval: 24 * time.Hour, SinkCleanupBatch: 1000}, cfg)
 }
@@ -77,6 +79,7 @@ func TestLoadFromEnvironment(t *testing.T) {
 		CoinGeckoHost:       "https://api.coingecko.com",
 		MediumFeedURL:       "https://medium.com/feed/bzedge-community",
 		KeybaseURL:          "https://keybase.io/_/api/1.0/user/lookup.json",
+		LogoAllowedHosts:    []string{"raw.githubusercontent.com"},
 		HaltWatchEnabled:    true, HaltWatchInterval: 5 * time.Second, UpgradeRecoveryWindow: 10_000,
 		SinkCleanupInterval: 24 * time.Hour, SinkCleanupBatch: 1000}, cfg)
 }
@@ -199,6 +202,7 @@ func TestLoadHonoursDotEnv(t *testing.T) {
 		CoinGeckoHost:       "https://api.coingecko.com",
 		MediumFeedURL:       "https://medium.com/feed/bzedge-community",
 		KeybaseURL:          "https://keybase.io/_/api/1.0/user/lookup.json",
+		LogoAllowedHosts:    []string{"raw.githubusercontent.com"},
 		HaltWatchEnabled:    true, HaltWatchInterval: 5 * time.Second, UpgradeRecoveryWindow: 10_000,
 		SinkCleanupInterval: 24 * time.Hour, SinkCleanupBatch: 1000}, cfg)
 }
@@ -441,6 +445,27 @@ func TestLoadCoinGeckoMergedMarkets(t *testing.T) {
 		_, err = config.Load()
 		require.Error(t, err, bad)
 		assert.Contains(t, err.Error(), "COINGECKO_MERGED_MARKETS")
+	}
+}
+
+func TestLoadLogoAllowedHosts(t *testing.T) {
+	isolate(t)
+	t.Setenv("LOGO_ALLOWED_HOSTS", " ")
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, []string{logourl.DefaultAllowedHosts}, cfg.LogoAllowedHosts, "blank is the default, never allow-all")
+
+	t.Setenv("LOGO_ALLOWED_HOSTS", "raw.githubusercontent.com, S3.amazonaws.com/keybase_processed_uploads/")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"raw.githubusercontent.com", "s3.amazonaws.com/keybase_processed_uploads/"}, cfg.LogoAllowedHosts)
+
+	for _, bad := range []string{"https://raw.githubusercontent.com", "raw.githubusercontent.com:443", "raw.githubusercontent.com,",
+		"1.2.3.4", "s3.amazonaws.com/a/../b"} {
+		t.Setenv("LOGO_ALLOWED_HOSTS", bad)
+		_, err = config.Load()
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), "LOGO_ALLOWED_HOSTS")
 	}
 }
 
