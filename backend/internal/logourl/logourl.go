@@ -199,10 +199,17 @@ func within(u *url.URL, prefix string) bool {
 		return true
 	}
 	p := u.EscapedPath()
-	lower := strings.ToLower(p)
-	if !strings.HasPrefix(p, "/") || !cleanSegments(p) ||
-		strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+	if !strings.HasPrefix(p, "/") || !cleanSegments(p) {
 		return false
+	}
+	// The escapes are looked for in the path as written too: EscapedPath
+	// re-encodes from the decoded path when the written one holds a
+	// character Go deems invalid there, turning a written %2F into /.
+	for _, written := range []string{p, u.RawPath} {
+		lower := strings.ToLower(written)
+		if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+			return false
+		}
 	}
 	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }

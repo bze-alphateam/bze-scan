@@ -126,6 +126,8 @@ func TestAPathPrefixEntryAllowsOnlyInsideItsPrefix(t *testing.T) {
 		"https://s3.amazonaws.com/bze-logos/a%2fb/%2e%2e/%2e%2e/evil/x.jpg",
 		"https://s3.amazonaws.com/bze-logos/a%2Fb/x.jpg",
 		"https://s3.amazonaws.com/bze-logos/a%5Cb/x.jpg",
+		"https://s3.amazonaws.com/bze-logos%2Fx/\u00e9", // a non-ASCII rune makes Go re-encode the path
+		"https://s3.amazonaws.com/evil%2F..%2Fbze-logos/x/\u00e9",
 		"https://s3.amazonaws.com/bze-logos/./x.jpg",
 		"https://s3.amazonaws.com/bze-logos//x.jpg",
 		"https://s3.amazonaws.com/BZE-Logos/x.jpg",
