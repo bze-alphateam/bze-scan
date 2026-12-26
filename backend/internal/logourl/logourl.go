@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"path"
 	"strings"
 	"unicode"
 )
@@ -96,7 +95,8 @@ func parseEntry(item string) (entry, error) {
 	if item == "" {
 		return entry{}, errors.New("empty entry")
 	}
-	host, prefix, hasPath := strings.Cut(strings.ToLower(item), "/")
+	host, prefix, hasPath := strings.Cut(item, "/")
+	host = strings.ToLower(host)
 	if !validHost(host) {
 		return entry{}, fmt.Errorf("entry %q: host must be a plain host name (no scheme, port, userinfo or IP address)", item)
 	}
@@ -104,18 +104,32 @@ func parseEntry(item string) (entry, error) {
 	if !hasPath {
 		return e, nil
 	}
-	if strings.ContainsAny(prefix, `\%?#:@ `) {
+	if strings.ContainsAny(prefix, `\%?#:@ `) || strings.ContainsFunc(prefix, nonASCII) {
 		return entry{}, fmt.Errorf("entry %q: path prefix has a character that is not allowed", item)
 	}
 	p := "/" + strings.TrimSuffix(prefix, "/")
-	if p != path.Clean(p) {
+	if p == "/" {
+		return e, nil
+	}
+	if !cleanSegments(p) {
 		return entry{}, fmt.Errorf("entry %q: path prefix must be a clean path (no //, . or ..)", item)
 	}
-	if p != "/" {
-		e.prefix = p
-	}
+	e.prefix = p
 	return e, nil
 }
+
+// cleanSegments is whether every /-separated segment of p (which starts with
+// "/") is a real name: none empty, "." or "..".
+func cleanSegments(p string) bool {
+	for seg := range strings.SplitSeq(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func nonASCII(r rune) bool { return r >= 0x80 }
 
 // validHost is whether h is a lower-case DNS host name: dot-separated labels
 // of letters, digits and hyphens, not an IP address.
@@ -139,27 +153,32 @@ func validHost(h string) bool {
 // Clean returns raw unchanged when it is https on an allowed host (inside
 // its path prefix, if the entry has one), else nil. The check is on the
 // parsed URL: the scheme must be https, with no userinfo, no port (not even
-// :443), no IP address, a host equal to an entry's, and raw must hold no
-// whitespace, control character or backslash and be at most MaxLength bytes.
+// :443), no IP address, an ASCII host name equal to an entry's, and raw must
+// hold no whitespace, control character or backslash and be at most
+// MaxLength bytes.
 func (a *Allowlist) Clean(raw string) *string {
 	if raw == "" || len(raw) > MaxLength || strings.ContainsFunc(raw, forbidden) {
+		return nil
+	}
+	if len(raw) < len("https://") || !strings.EqualFold(raw[:len("https://")], "https://") {
 		return nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil {
 		return nil
 	}
-	// u.Host is the authority as written (a bare trailing colon included),
-	// decoded; raw must spell it literally, so no escaped host gets by.
-	host := strings.ToLower(u.Host)
-	if host == "" || strings.ContainsAny(host, ":[]%") || net.ParseIP(host) != nil {
+	// The authority as written in raw must be the parsed host, ASCII only
+	// (so no escaped host and no Unicode letter that lower-cases to an ASCII
+	// one gets by), and a plain host name: no port, brackets or IP address.
+	authority := raw[len("https://"):]
+	if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+		authority = authority[:i]
+	}
+	if authority != u.Host || strings.ContainsFunc(authority, nonASCII) {
 		return nil
 	}
-	rest := strings.ToLower(raw)[len("https://"):]
-	if !strings.HasPrefix(rest, host) {
-		return nil
-	}
-	if next := rest[len(host):]; next != "" && next[0] != '/' && next[0] != '?' && next[0] != '#' {
+	host := strings.ToLower(authority)
+	if !validHost(host) {
 		return nil
 	}
 	for _, e := range a.entries {
@@ -171,19 +190,21 @@ func (a *Allowlist) Clean(raw string) *string {
 	return nil
 }
 
-// within is whether u's path, decoded and as escaped, both cleaned, lies
-// inside prefix on a segment boundary; any path is within an empty prefix.
+// within is whether u's path lies inside prefix on a segment boundary; any
+// path is within an empty prefix. The path is never cleaned (browsers and Go
+// resolve dot segments differently): one with an empty, "." or ".."
+// segment, or an escaped dot, slash or backslash, is outside every prefix.
 func within(u *url.URL, prefix string) bool {
 	if prefix == "" {
 		return true
 	}
-	for _, p := range []string{u.Path, u.EscapedPath()} {
-		c := path.Clean("/" + p)
-		if c != prefix && !strings.HasPrefix(c, prefix+"/") {
-			return false
-		}
+	p := u.EscapedPath()
+	lower := strings.ToLower(p)
+	if !strings.HasPrefix(p, "/") || !cleanSegments(p) ||
+		strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return false
 	}
-	return true
+	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
 // forbidden are the runes no served logo URL holds: whitespace, control

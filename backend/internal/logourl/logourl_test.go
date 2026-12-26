@@ -64,6 +64,7 @@ func TestRejectsWhatIsNotHTTPSOnAnAllowedHost(t *testing.T) {
 		"https://raw%2Egithubusercontent.com/x.png",
 		"https://185.199.108.133/x.png",
 		"https://[2606:50c0:8000::154]/x.png",
+		"https://raw.g\u0130thubusercontent.com/x.png", // İ lower-cases to i
 		"https://raw.githubusercontent.com/x .png",
 		" https://raw.githubusercontent.com/x.png",
 		"https://raw.githubusercontent.com/x.png\n",
@@ -100,7 +101,7 @@ func TestAPathPrefixEntryAllowsOnlyInsideItsPrefix(t *testing.T) {
 	a := allowlist(t, "raw.githubusercontent.com", bucketEntry)
 	for _, raw := range []string{
 		"https://s3.amazonaws.com/bze-logos/0b/c2/x_360_360.jpg",
-		"https://s3.amazonaws.com/bze-logos/a/../b.jpg",
+		"https://s3.amazonaws.com/bze-logos/a/b/c.jpg",
 		githubLogo,
 	} {
 		got := a.Clean(raw)
@@ -120,9 +121,35 @@ func TestAPathPrefixEntryAllowsOnlyInsideItsPrefix(t *testing.T) {
 		"https://s3.amazonaws.com:443/bze-logos/x.jpg",
 		"http://s3.amazonaws.com/bze-logos/x.jpg",
 		"https://bucket.s3.amazonaws.com/bze-logos/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/a/../b.jpg",
+		"https://s3.amazonaws.com/evil//../bze-logos/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/a%2fb/%2e%2e/%2e%2e/evil/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/a%2Fb/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/a%5Cb/x.jpg",
+		"https://s3.amazonaws.com/bze-logos/./x.jpg",
+		"https://s3.amazonaws.com/bze-logos//x.jpg",
+		"https://s3.amazonaws.com/BZE-Logos/x.jpg",
 	} {
 		assert.Nil(t, a.Clean(raw), raw)
 	}
+}
+
+func TestANonASCIIHostNeverMatches(t *testing.T) {
+	a := allowlist(t, "logos.kelvin.example")
+	assert.NotNil(t, a.Clean("https://logos.kelvin.example/x.png"))
+	assert.Nil(t, a.Clean("https://logos.\u212aelvin.example/x.png"), "the Kelvin sign lower-cases to k")
+	assert.Nil(t, a.Clean("https://logos.\u212aELVIN.example/x.png"))
+	assert.Nil(t, a.Clean("https://logos.kelv\u0130n.example/x.png"), "İ lower-cases to i")
+}
+
+func TestAPathPrefixIsCaseSensitive(t *testing.T) {
+	a := allowlist(t, "S3.Amazonaws.com/BZE-Logos/")
+	got := a.Clean("https://s3.amazonaws.com/BZE-Logos/x.jpg")
+	require.NotNil(t, got, "the host is lower-cased, the path kept")
+	assert.Nil(t, a.Clean("https://s3.amazonaws.com/bze-logos/x.jpg"), "URL paths are case-sensitive")
+	list, err := logourl.ParseList("S3.Amazonaws.com/BZE-Logos/")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3.amazonaws.com/BZE-Logos/"}, list)
 }
 
 func TestParseListNormalisesEntries(t *testing.T) {
