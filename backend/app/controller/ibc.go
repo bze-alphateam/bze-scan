@@ -38,7 +38,7 @@ func (h *AccountController) IBCTransfers(c *echo.Context) error {
 	}
 	resp := dto.List[dto.IBCTransfer]{Items: make([]dto.IBCTransfer, 0, min(len(rows), limit))}
 	for _, t := range rows[:min(len(rows), limit)] {
-		resp.Items = append(resp.Items, dto.NewIBCTransfer(t))
+		resp.Items = append(resp.Items, dto.NewIBCTransfer(t, h.Logos))
 	}
 	if len(rows) > limit {
 		next := dto.EncodeIBCCursor(rows[limit-1])
@@ -58,7 +58,7 @@ func (h *ExplorerController) IBCChannels(c *echo.Context) error {
 	}
 	resp := dto.List[dto.IBCChannel]{Items: make([]dto.IBCChannel, 0, len(rows))}
 	for _, ch := range rows {
-		resp.Items = append(resp.Items, dto.NewIBCChannel(ch))
+		resp.Items = append(resp.Items, dto.NewIBCChannel(ch, h.Logos))
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
 	return c.JSON(http.StatusOK, resp)

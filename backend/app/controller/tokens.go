@@ -14,6 +14,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // TokenEventsInline is how many of a denom's newest events the token page
@@ -49,6 +50,8 @@ type TokenController struct {
 	rates TokenRateLimits
 	// Pools adds the pool price state to an LP denom's page; nil leaves it out.
 	Pools PoolPriceReader
+	// Logos decides which logo URLs are served; nil serves none.
+	Logos logourl.Sanitizer
 }
 
 // NewTokenController returns a controller over repo.
@@ -87,7 +90,7 @@ func (h *TokenController) Tokens(c *echo.Context) error {
 			resp.NextCursor = &next
 			break
 		}
-		resp.Items = append(resp.Items, dto.NewTokenSummary(t))
+		resp.Items = append(resp.Items, dto.NewTokenSummary(t, h.Logos))
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
 	return c.JSON(http.StatusOK, resp)
@@ -121,7 +124,7 @@ func (h *TokenController) Token(c *echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
-	resp := dto.NewToken(t, events, next, *volume)
+	resp := dto.NewToken(t, events, next, *volume, h.Logos)
 	resp.RateLimits = h.rateLimits(ctx, denom)
 	resp.Pool = h.poolPrice(ctx, t)
 	if resp.TokenSettings, err = h.tokenSettings(ctx, denom); err != nil {

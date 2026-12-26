@@ -51,6 +51,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chainregistry"
 	"github.com/bze-alphateam/bze-scan/backend/internal/legacytransfer"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync"
 )
 
@@ -268,6 +269,10 @@ type Deps struct {
 	// Saved, when set, is asked to rebuild the asset list after every
 	// write.
 	Saved statesync.Publisher
+	// Logos decides which logo URLs are stored: one it does not serve is
+	// stored as none, so the table never holds an untrusted URL. Nil stores
+	// none.
+	Logos logourl.Sanitizer
 }
 
 // Set is the denoms set.
@@ -648,6 +653,7 @@ func (s *Set) row(ctx context.Context, denom string, md *banktypes.Metadata, sup
 	known := false
 	if md != nil {
 		known = applyMetadata(&row, md)
+		row.LogoURL = s.logo(row.LogoURL)
 		raw, err := json.Marshal(md)
 		if err != nil {
 			return Denom{}, fmt.Errorf("denom %s: metadata: %w", denom, err)
@@ -689,7 +695,7 @@ func (s *Set) row(ctx context.Context, denom string, md *banktypes.Metadata, sup
 			return Denom{}, fmt.Errorf("denom %s: registry asset: %w", denom, err)
 		}
 		if asset != nil {
-			row.LogoURL = asset.LogoURL
+			row.LogoURL = s.logo(asset.LogoURL)
 		}
 	}
 	if row.Kind == KindLP {
@@ -806,8 +812,8 @@ func (s *Set) ibc(ctx context.Context, row *Denom, o *origins) (bool, error) {
 	if asset.Name != "" {
 		row.Name = asset.Name
 	}
-	if asset.LogoURL != "" {
-		row.LogoURL = asset.LogoURL
+	if logo := s.logo(asset.LogoURL); logo != "" {
+		row.LogoURL = logo
 	}
 	if asset.Exponent == nil {
 		return false, nil
@@ -917,6 +923,17 @@ func channels(path string) []string {
 func IBCDenom(fullPath string) string {
 	sum := sha256.Sum256([]byte(fullPath))
 	return "ibc/" + strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// logo is raw when Logos serves it, else empty (no logo).
+func (s *Set) logo(raw string) string {
+	if raw == "" || s.deps.Logos == nil {
+		return ""
+	}
+	if u := s.deps.Logos.Clean(raw); u != nil {
+		return *u
+	}
+	return ""
 }
 
 // applyMetadata fills the display fields from bank metadata: the exponent is

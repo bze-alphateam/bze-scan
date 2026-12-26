@@ -95,6 +95,9 @@ func TestValidatorLogosComeFromKeybaseOncePerDay(t *testing.T) {
 		WHERE operator_address = $1 AND logo_url = $2 AND logo_checked_at < now() - interval '24 hours'`, chainTools, chainToolsLogo))
 }
 
+// The Keybase picture is served unchanged: Scan looks it up itself, so
+// validator logos are not run through the logo allowlist (whose default,
+// raw.githubusercontent.com, does not hold Keybase's S3 bucket).
 func TestTheValidatorsAPICarriesTheLogo(t *testing.T) {
 	e := newSyncEnv(t)
 	base := e.serve(t, h316)

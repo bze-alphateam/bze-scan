@@ -22,6 +22,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/internal/chainregistry"
 	"github.com/bze-alphateam/bze-scan/backend/internal/coingecko"
 	"github.com/bze-alphateam/bze-scan/backend/internal/keybase"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/marketmerge"
 	"github.com/bze-alphateam/bze-scan/backend/internal/medium"
 )
@@ -133,6 +134,12 @@ type Config struct {
 	// reads validator logos from (by description identity). Load always
 	// sets it; a Config built in code without one leaves the logos alone.
 	KeybaseURL string
+	// LogoAllowedHosts are the hosts (or host/path-prefix entries) a logo
+	// URL the API serves must be https on; anything else is served as null.
+	// Load always sets them (LOGO_ALLOWED_HOSTS, default
+	// logourl.DefaultAllowedHosts); none, as in a Config built in code, is
+	// the default too.
+	LogoAllowedHosts []string
 
 	// HaltWatchEnabled runs the halt watch with the state sync: during a
 	// software upgrade's halt it polls the local node's /consensus_state
@@ -198,6 +205,12 @@ func Load() (*Config, error) {
 		ChainRegistryRawURL: strings.TrimRight(envString("CHAIN_REGISTRY_RAW_URL", chainregistry.DefaultRawURL), "/"),
 		KeybaseURL:          envString("KEYBASE_URL", keybase.DefaultURL),
 		DebugAddr:           envString("DEBUG_ADDR", ""),
+	}
+
+	if hosts, err := logourl.ParseList(envString("LOGO_ALLOWED_HOSTS", "")); err != nil {
+		fail("LOGO_ALLOWED_HOSTS: %v", err)
+	} else {
+		cfg.LogoAllowedHosts = hosts
 	}
 
 	if merges, err := marketmerge.Parse(envString("COINGECKO_MERGED_MARKETS", "")); err != nil {

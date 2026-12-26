@@ -20,6 +20,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/middleware"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 const (
@@ -303,10 +304,14 @@ func (f *fakeReader) ValidatorMoniker(_ context.Context, operator string) (strin
 	return m, nil
 }
 
-func newAPI(r controller.ExplorerReader) *echo.Echo {
+func newAPI(r controller.ExplorerReader) *echo.Echo { return newAPIWith(r, keepLogos{}) }
+
+// newAPIWith is newAPI serving the logos logos serves.
+func newAPIWith(r controller.ExplorerReader, logos logourl.Sanitizer) *echo.Echo {
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.ErrorHandler
 	h := controller.NewExplorerController(r, nil)
+	h.Logos = logos
 	e.GET("/blocks", h.Blocks)
 	e.GET("/blocks/:height", h.Block)
 	e.GET("/blocks/:height/events", h.BlockEvents)

@@ -461,7 +461,8 @@ func six() *int { e := 6; return &e }
 
 func ibcSet(t *testing.T, l *fakeLookup) (*denoms.Set, *fakeStore, *publisher) {
 	n, st, p := newFakeNode(t), &fakeStore{}, &publisher{}
-	return denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l, Misses: p}, 0), st, p
+	return denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l, Misses: p,
+		Logos: &fakeLogos{}}, 0), st, p
 }
 
 func TestIBCDenomsAreTracedEvenWithoutChannels(t *testing.T) {
@@ -765,7 +766,8 @@ func TestNativeAndFactoryDenomsTakeTheirChainsRegistryLogo(t *testing.T) {
 		"noble-1|ubze":    {LogoURL: "https://x/wrong.png"},
 	}}
 	n, st := newFakeNode(t), &fakeStore{}
-	set := denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l, ChainID: "beezee-1"}, 0)
+	set := denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l, ChainID: "beezee-1",
+		Logos: &fakeLogos{}}, 0)
 	require.NoError(t, set.FullResync(context.Background()))
 	rows := byDenom(st.last(t))
 	assert.Equal(t, "https://x/bze.png", rows["ubze"].LogoURL)
@@ -775,7 +777,8 @@ func TestNativeAndFactoryDenomsTakeTheirChainsRegistryLogo(t *testing.T) {
 
 	// Without the chain id nothing is looked up.
 	st = &fakeStore{}
-	require.NoError(t, denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l}, 0).
+	require.NoError(t, denoms.New(denoms.Deps{Bank: n, TokenFactory: n, Tradebin: n, Store: st, Transfer: n, Lookup: l,
+		Logos: &fakeLogos{}}, 0).
 		FullResync(context.Background()))
 	assert.Empty(t, byDenom(st.last(t))["ubze"].LogoURL)
 }

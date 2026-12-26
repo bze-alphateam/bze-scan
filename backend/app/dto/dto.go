@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // List is the shape of every list response. NextCursor is null on the last
@@ -301,6 +302,8 @@ type RecentVotes struct {
 // outside the active set, so the figure would be stale. It is null too
 // while a slash or jail lies within the signing window: the jail reset the
 // count, so the figure would cover only the blocks since the unjail.
+// LogoURL is served as stored: Scan looks it up from Keybase itself, so it
+// is not run through the logo allowlist.
 func NewValidator(v repository.ValidatorSummary) Validator {
 	var up *string
 	if v.Status == "bonded" && !v.Jailed && !v.JailedInWindow {
@@ -610,8 +613,10 @@ func newFirstMessage(m *repository.FirstMessage) *FirstMessage {
 }
 
 // NewTx maps a transaction with its messages, transfers, order book
-// outcome and cross-chain transfers.
-func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.TxDex, ibc []repository.IBCTransfer) Tx {
+// outcome and cross-chain transfers; logos decides the counterparties'
+// logos.
+func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.TxDex, ibc []repository.IBCTransfer,
+	logos logourl.Sanitizer) Tx {
 	out := Tx{
 		TxSummary: NewTxSummary(t.TxSummary),
 		Code:      t.Code, Codespace: t.Codespace, ErrorLog: t.ErrorLog, GasWanted: t.GasWanted, GasUsed: t.GasUsed,
@@ -619,7 +624,7 @@ func NewTx(t *repository.Tx, transfers []repository.Transfer, dex *repository.Tx
 		Messages:     make([]Message, 0, len(t.Messages)),
 		Transfers:    NewTransfers(transfers),
 		Dex:          NewTxDex(dex),
-		IBCTransfers: NewTxIBCTransfers(ibc),
+		IBCTransfers: NewTxIBCTransfers(ibc, logos),
 	}
 	if len(t.Messages) > 0 && t.Messages[0].MsgIndex == 0 && out.FirstMessage == nil {
 		m := t.Messages[0]
