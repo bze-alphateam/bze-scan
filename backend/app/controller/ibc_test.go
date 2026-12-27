@@ -14,12 +14,20 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/middleware"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 func newIBCAPI(r controller.AccountReader) *echo.Echo {
+	return newIBCAPIWith(r, keepLogos{})
+}
+
+// newIBCAPIWith is newIBCAPI serving the logos logos serves.
+func newIBCAPIWith(r controller.AccountReader, logos logourl.Sanitizer) *echo.Echo {
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.ErrorHandler
-	e.GET("/accounts/:address/ibc", controller.NewAccountController(r, nil, nil).IBCTransfers)
+	h := controller.NewAccountController(r, nil, nil)
+	h.Logos = logos
+	e.GET("/accounts/:address/ibc", h.IBCTransfers)
 	return e
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/bze-alphateam/bze-scan/backend/app/controller"
 	appmw "github.com/bze-alphateam/bze-scan/backend/app/middleware"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/marketmerge"
 )
 
@@ -131,6 +132,9 @@ type Deps struct {
 	// CompatTickers serves the DEX's 24-hour tickers; nil leaves the
 	// aggregator-compatible /aggregator/api/dex/tickers out.
 	CompatTickers controller.Tickers
+	// Logos decides which logo URLs the routes serve: https on an
+	// allowlisted host, else null. Nil serves none.
+	Logos logourl.Sanitizer
 	// Log receives the request log; nil is the standard logger.
 	Log log.FieldLogger
 }
@@ -153,6 +157,7 @@ func New(deps Deps) *echo.Echo {
 	e.GET("/health", health.Health)
 
 	explorer := controller.NewExplorerController(deps.Explorer, deps.Stats)
+	explorer.Logos = deps.Logos
 	api := e.Group(APIPrefix)
 	api.GET("/blocks", explorer.Blocks)
 	api.GET("/blocks/:height", explorer.Block)
@@ -166,6 +171,7 @@ func New(deps Deps) *echo.Echo {
 	var rateLimits *controller.RateLimitController
 	if deps.RateLimits != nil && deps.RateLimitNames != nil {
 		rateLimits = controller.NewRateLimitController(deps.RateLimits, deps.RateLimitNames)
+		rateLimits.Logos = deps.Logos
 		api.GET("/ibc/rate-limits", rateLimits.RateLimits)
 	}
 	api.GET("/modules", explorer.Modules)
@@ -183,6 +189,7 @@ func New(deps Deps) *echo.Echo {
 	api.GET("/search", explorer.Search)
 	if deps.Accounts != nil {
 		accounts := controller.NewAccountController(deps.Accounts, deps.AccountState, deps.OpenOrders)
+		accounts.Logos = deps.Logos
 		api.GET("/accounts/:address", accounts.Account)
 		api.GET("/accounts/:address/activity", accounts.Activity)
 		api.GET("/accounts/:address/orders", accounts.Orders)
@@ -209,6 +216,7 @@ func New(deps Deps) *echo.Echo {
 	if deps.Tokens != nil {
 		tokens := controller.NewTokenController(deps.Tokens)
 		tokens.Pools = deps.PoolPrices
+		tokens.Logos = deps.Logos
 		if rateLimits != nil {
 			tokens.WithRateLimits(rateLimits)
 		}
@@ -248,6 +256,7 @@ func New(deps Deps) *echo.Echo {
 	}
 	if deps.EmergencyIndex != nil {
 		emergency := controller.NewEmergencyController(deps.Emergency, deps.EmergencyIndex)
+		emergency.Logos = deps.Logos
 		api.GET("/emergency/actions", emergency.Actions)
 		if deps.Emergency != nil {
 			api.GET("/emergency", emergency.State)

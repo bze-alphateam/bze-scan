@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // TokenSummary is one row of the tokens list. The holders count and the
@@ -153,22 +154,23 @@ type TokenTransfer struct {
 	Transfer
 }
 
-// NewTokenSummary maps a tokens list row.
-func NewTokenSummary(t repository.TokenSummary) TokenSummary {
+// NewTokenSummary maps a tokens list row; logos decides its logo and its
+// chains' logos.
+func NewTokenSummary(t repository.TokenSummary, logos logourl.Sanitizer) TokenSummary {
 	out := TokenSummary{
 		Denom: t.Denom, Symbol: t.Symbol, Name: t.Name, Kind: t.Kind, Exponent: t.Exponent, Supply: t.Supply,
 		HoldersCount: t.HoldersCount, PriceUSD: t.PriceUSD, PriceChange24hPct: t.PriceChange24hPct,
-		PriceSource: t.PriceSource, Halted: t.Halted, LogoURL: t.LogoURL, CreatedTime: utc(t.CreatedTime),
+		PriceSource: t.PriceSource, Halted: t.Halted, LogoURL: logo(logos, t.LogoURL), CreatedTime: utc(t.CreatedTime),
 	}
 	if t.OriginChainID != nil {
-		out.OriginChain = &OriginChain{ChainID: *t.OriginChainID, Name: t.OriginChainName, LogoURL: t.OriginChainLogo,
+		out.OriginChain = &OriginChain{ChainID: *t.OriginChainID, Name: t.OriginChainName, LogoURL: logo(logos, t.OriginChainLogo),
 			Status: t.OriginChainStatus}
 	}
 	if t.Kind == "ibc" && t.IBCPath != nil {
 		out.IBCHops = ibcHops(*t.IBCPath)
 	}
 	if t.ViaChainID != nil {
-		out.ViaChain = &OriginChain{ChainID: *t.ViaChainID, Name: t.ViaChainName, LogoURL: t.ViaChainLogo,
+		out.ViaChain = &OriginChain{ChainID: *t.ViaChainID, Name: t.ViaChainName, LogoURL: logo(logos, t.ViaChainLogo),
 			Status: t.ViaChainStatus}
 	}
 	if t.ChannelID != nil {
@@ -248,11 +250,12 @@ func DecodeHolderCursor(cursor string) (*repository.HolderKey, error) {
 }
 
 // NewToken maps the token page: the denom, the first page of its events
-// (eventsNext continues them, nil when complete) and its 24-hour volume.
+// (eventsNext continues them, nil when complete) and its 24-hour volume;
+// logos decides the logos.
 func NewToken(t *repository.Token, events []repository.TokenEvent, eventsNext *string,
-	volume repository.TransferVolume) Token {
+	volume repository.TransferVolume, logos logourl.Sanitizer) Token {
 	out := Token{
-		TokenSummary: NewTokenSummary(t.TokenSummary),
+		TokenSummary: NewTokenSummary(t.TokenSummary, logos),
 		Description:  t.Description, OriginChainID: t.OriginChainID, IBCBaseDenom: t.IBCBaseDenom, IBCPath: t.IBCPath,
 		Creator: t.Creator, CreatorLabel: newLabel(t.CreatorLabel), Admin: t.Admin, AdminLabel: newLabel(t.AdminLabel),
 		CreatedHeight: t.CreatedHeight, CreatedTxHash: t.CreatedTxHash,

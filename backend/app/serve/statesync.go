@@ -89,6 +89,10 @@ func NewStateSync(ctx context.Context, cfg *config.Config, codec *chain.Codec, a
 	if err != nil {
 		return nil, nil, fmt.Errorf("state sync: %w", err)
 	}
+	logoURLs, err := NewLogoSanitizer(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("state sync: %w", err)
+	}
 	conn, err := grpcclient.Dial(grpcclient.Config{Addr: cfg.NodeGRPCAddr, TLS: cfg.NodeGRPCTLS}, codec.GRPC())
 	if err != nil {
 		return nil, nil, err
@@ -158,6 +162,7 @@ func NewStateSync(ctx context.Context, cfg *config.Config, codec *chain.Codec, a
 			Misses:       resyncs,
 			ChainID:      cfg.ChainID,
 			Saved:        resyncs,
+			Logos:        logoURLs,
 		}, 0),
 		proposals.New(proposals.Deps{
 			Gov:     govv1.NewQueryClient(conn),

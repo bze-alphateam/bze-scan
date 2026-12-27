@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
-	"github.com/bze-alphateam/bze-scan/backend/internal/legacytransfer"
 )
 
 // Services maps the short names of the query services the fake gRPC server
@@ -201,9 +200,6 @@ func (g *GRPC) handle(_ any, stream grpc.ServerStream) error {
 	if short == "" {
 		return status.Errorf(codes.Unimplemented, "unknown service %s", svcName)
 	}
-	if full == legacytransfer.DenomTraceMethod {
-		return g.handleDenomTrace(stream)
-	}
 	md, err := methodDescriptor(svcName, method)
 	if err != nil {
 		return status.Error(codes.Unimplemented, err.Error())
@@ -251,51 +247,6 @@ func (g *GRPC) handle(_ any, stream grpc.ServerStream) error {
 		return status.Errorf(codes.Internal, "fakenode: %s/%s %q: %v", short, method, key, err)
 	}
 	out, err := gogoproto.Marshal(resp)
-	if err != nil {
-		return status.Error(codes.Internal, err.Error())
-	}
-	return stream.SendMsg(&out)
-}
-
-// handleDenomTrace answers the old transfer DenomTrace query (chain before
-// v8.3.0), which ibc-go v10 no longer describes, from transfer/DenomTrace
-// fixtures. A node that has moved on answers it Unimplemented: a hash
-// without a DenomTrace fixture does, as every method without a file.
-func (g *GRPC) handleDenomTrace(stream grpc.ServerStream) error {
-	var in []byte
-	if err := stream.RecvMsg(&in); err != nil {
-		return err
-	}
-	var req legacytransfer.QueryDenomTraceRequest
-	if err := req.Unmarshal(in); err != nil {
-		return status.Errorf(codes.InvalidArgument, "request: %v", err)
-	}
-	g.mu.Lock()
-	g.counts["transfer/DenomTrace"]++
-	g.counts["transfer/DenomTrace."+url.PathEscape(req.Hash)]++
-	g.mu.Unlock()
-
-	body, ok := g.answer("transfer", "DenomTrace", url.PathEscape(req.Hash))
-	if !ok {
-		return status.Errorf(codes.Unimplemented, "fakenode: no fixture for transfer/DenomTrace %q", req.Hash)
-	}
-	if st, ok := gatewayError(body); ok {
-		return st.Err()
-	}
-	var doc struct {
-		DenomTrace *struct {
-			Path      string `json:"path"`
-			BaseDenom string `json:"base_denom"`
-		} `json:"denom_trace"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return status.Errorf(codes.Internal, "fakenode: transfer/DenomTrace %q: %v", req.Hash, err)
-	}
-	resp := legacytransfer.QueryDenomTraceResponse{}
-	if doc.DenomTrace != nil {
-		resp.DenomTrace = &legacytransfer.DenomTrace{Path: doc.DenomTrace.Path, BaseDenom: doc.DenomTrace.BaseDenom}
-	}
-	out, err := resp.Marshal()
 	if err != nil {
 		return status.Error(codes.Internal, err.Error())
 	}

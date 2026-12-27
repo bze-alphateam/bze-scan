@@ -131,8 +131,6 @@ func validatorsSummary(ctx context.Context, repo StatsReader) (*dto.ValidatorsSu
 // others. Implemented by params.Cached.
 type LiveParams interface {
 	Params(ctx context.Context) (map[string]json.RawMessage, error)
-	// V830 is false only when the node does not have chain v8.3.0's modules.
-	V830(ctx context.Context) (bool, error)
 }
 
 // ParamChangeReader reads each module's latest parameter change.
@@ -173,8 +171,8 @@ const ChainKey = "chain"
 
 // ChainInfo says what the node the explorer reads runs.
 type ChainInfo struct {
-	// V830 is false only when the node answers the guardian params query,
-	// which exists from chain v8.3.0 on, Unimplemented.
+	// V830 is always true: both networks run chain v8.3.0. The field stays
+	// for clients written while a node could still be older.
 	V830 bool `json:"v830"`
 }
 
@@ -203,11 +201,7 @@ func (h *ParamsController) Params(c *echo.Context) error {
 		}
 		out[m] = mp
 	}
-	v830, err := h.live.V830(ctx)
-	if err != nil {
-		return err
-	}
-	out[ChainKey] = ChainInfo{V830: v830}
+	out[ChainKey] = ChainInfo{V830: true}
 	c.Response().Header().Set(echo.HeaderCacheControl, CacheNoStore)
 	return c.JSON(http.StatusOK, out)
 }

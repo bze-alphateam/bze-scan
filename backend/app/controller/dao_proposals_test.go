@@ -317,7 +317,7 @@ func TestDaoVotesPagedByEffectiveWeight(t *testing.T) {
 func TestAllDaoProposalsOpenOnesSoonestFirst(t *testing.T) {
 	end := proposalNow.Add(time.Hour)
 	f := &fakeDaoProposals{proposals: []repository.DaoProposal{stakeProposal(9, "voting", end), stakeProposal(7, "voting", end)}}
-	e := daoProposalServer(f, &fakeDaoState{supported: true})
+	e := daoProposalServer(f, &fakeDaoState{})
 
 	rec := get(t, e, "/api/v1/dao-proposals?status=voting&status=voting&limit=1")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -366,7 +366,7 @@ func TestVoterBallotsNewestFirstPaged(t *testing.T) {
 			ProposalID: 5, ProposalTitle: sp("Spend"), ProposalStatus: sp("voting"), VotingEnd: &end, DaoID: ip(2), DaoName: sp("Stakers")},
 		{DaoVote: repository.DaoVote{Voter: daoAdmin, Option: "no", Weight: "1", EffectiveWeight: "1", Height: 80, Time: proposalNow}, ProposalID: 4},
 	}}
-	e := daoProposalServer(f, &fakeDaoState{supported: true})
+	e := daoProposalServer(f, &fakeDaoState{})
 
 	rec := get(t, e, "/api/v1/dao-votes?limit=1&voter="+strings.ToUpper(daoAdmin))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

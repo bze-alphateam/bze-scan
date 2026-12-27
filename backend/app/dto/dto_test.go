@@ -48,7 +48,7 @@ func TestNullColumnsBecomeEmptyOrNull(t *testing.T) {
 	tx := dto.NewTx(&repository.Tx{
 		TxSummary: repository.TxSummary{Height: 7, Hash: "AB", Time: time.Unix(0, 0).In(time.FixedZone("x", 3600))},
 		Messages:  []repository.Message{{TypeURL: "/x.MsgY"}},
-	}, nil, &repository.TxDex{}, nil)
+	}, nil, &repository.TxDex{}, nil, keepLogos{})
 	b, err := json.Marshal(tx)
 	require.NoError(t, err)
 
@@ -226,7 +226,7 @@ func TestFirstMessageIsNullWithoutMessages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"first_message":null`, "a transaction without messages")
 
-	b, err = json.Marshal(dto.NewTx(&repository.Tx{TxSummary: repository.TxSummary{Hash: "EF"}}, nil, nil, nil))
+	b, err = json.Marshal(dto.NewTx(&repository.Tx{TxSummary: repository.TxSummary{Hash: "EF"}}, nil, nil, nil, keepLogos{}))
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"first_message":null`)
 

@@ -284,8 +284,14 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
+	// Every logo URL the API serves passes the one allowlist.
+	logoURLs, err := NewLogoSanitizer(cfg)
+	if err != nil {
+		return err
+	}
 	assetList := assets.New(assets.Config{}, assets.Deps{
-		Source: assets.NewPGSource(apiPool), Curation: curation, ChainID: cfg.ChainID, Log: log.StandardLogger(),
+		Source: assets.NewPGSource(apiPool), Curation: curation, ChainID: cfg.ChainID, Logos: logoURLs,
+		Log: log.StandardLogger(),
 	})
 
 	// The aggregator-compatible /aggregator/api/supply routes read the local node.
@@ -328,6 +334,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Status:          checker,
 		Raw:             raw,
 		AssetList:       assetList,
+		Logos:           logoURLs,
 		CompatPrices:    compatPrices,
 		CompatArticles:  compatArticles,
 		CompatOrders:    compatOrders,

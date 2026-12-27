@@ -27,9 +27,8 @@ type DaoSummary struct {
 	ProposalsOpen int64 `json:"proposals_open"`
 }
 
-// DaoList is the response of GET /api/v1/daos. Supported is false on a node
-// that has not upgraded to chain v8.3.0 (no x/dao yet): the list is then
-// empty, not broken.
+// DaoList is the response of GET /api/v1/daos. Supported is false only when
+// the backend has no gRPC address: the list is then empty, not broken.
 type DaoList struct {
 	Items      []DaoSummary `json:"items"`
 	NextCursor *string      `json:"next_cursor"`

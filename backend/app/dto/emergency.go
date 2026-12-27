@@ -7,6 +7,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
 	"github.com/bze-alphateam/bze-scan/backend/internal/chain"
 	"github.com/bze-alphateam/bze-scan/backend/internal/emergency"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 // EmergencyDenom is a denom named in an emergency list, with what the
@@ -44,8 +45,8 @@ type EmergencyPlan struct {
 }
 
 // Emergency is GET /api/v1/emergency: every emergency switch at Height.
-// Supported is false on a node from before chain v8.3.0 (every list is
-// then empty). Active is true when a channel is closed, a denom blocked, a
+// Supported is always true: it was false on a node from before chain
+// v8.3.0 and stays for the clients that read it. Active is true when a channel is closed, a denom blocked, a
 // message disabled, automation paused or an emergency halt scheduled; halted
 // denoms do not count. Guardian is null when no guardian is set.
 type Emergency struct {
@@ -62,15 +63,15 @@ type Emergency struct {
 }
 
 // NewEmergency maps a live state with the rows that name its denoms and
-// channels and the label of its guardian.
+// channels and the label of its guardian; logos decides the denoms' logos.
 func NewEmergency(s *emergency.State, denoms map[string]repository.EmergencyDenom,
-	channels map[string]repository.EmergencyChannel, guardian *repository.EmergencyLabel) Emergency {
+	channels map[string]repository.EmergencyChannel, guardian *repository.EmergencyLabel, logos logourl.Sanitizer) Emergency {
 	out := Emergency{
-		Supported: s.Supported, Height: s.Height, Active: s.Active(), AutomationPaused: s.AutomationPaused,
+		Supported: true, Height: s.Height, Active: s.Active(), AutomationPaused: s.AutomationPaused,
 		ClosedChannels:   make([]EmergencyChannel, 0, len(s.ClosedChannels)),
-		BlockedDenoms:    emergencyDenoms(s.BlockedDenoms, denoms),
+		BlockedDenoms:    emergencyDenoms(s.BlockedDenoms, denoms, logos),
 		DisabledMessages: append([]string{}, s.DisabledMessages...),
-		HaltedDenoms:     emergencyDenoms(s.HaltedDenoms, denoms),
+		HaltedDenoms:     emergencyDenoms(s.HaltedDenoms, denoms, logos),
 	}
 	if s.Guardian != "" {
 		g := &EmergencyGuardian{Address: s.Guardian}
@@ -91,11 +92,11 @@ func NewEmergency(s *emergency.State, denoms map[string]repository.EmergencyDeno
 	return out
 }
 
-func emergencyDenoms(list []string, known map[string]repository.EmergencyDenom) []EmergencyDenom {
+func emergencyDenoms(list []string, known map[string]repository.EmergencyDenom, logos logourl.Sanitizer) []EmergencyDenom {
 	out := make([]EmergencyDenom, 0, len(list))
 	for _, d := range list {
 		k := known[d]
-		out = append(out, EmergencyDenom{Denom: d, Symbol: k.Symbol, Exponent: k.Exponent, LogoURL: k.LogoURL})
+		out = append(out, EmergencyDenom{Denom: d, Symbol: k.Symbol, Exponent: k.Exponent, LogoURL: logo(logos, k.LogoURL)})
 	}
 	return out
 }

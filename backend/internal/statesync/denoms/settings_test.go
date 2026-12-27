@@ -43,21 +43,6 @@ func TestFactoryDefaultsAreAnEmptyConfigAndMintingOff(t *testing.T) {
 	assert.Equal(t, "0.000000000000000000", d.Config.TransferFee)
 }
 
-func TestAV82NodeLeavesTheSettingsUnknown(t *testing.T) {
-	set, n, st := newSet(t)
-	n.noConfig = true
-	require.NoError(t, set.FullResync(context.Background()))
-	for _, d := range st.last(t).Denoms {
-		assert.Nil(t, d.Mintable, d.Denom)
-		assert.Nil(t, d.Config, d.Denom)
-	}
-	assert.Equal(t, 1, n.callsOf("DenomConfig"), "probed once per run")
-
-	n.noConfig = false
-	require.NoError(t, set.FullResync(context.Background()))
-	assert.Greater(t, n.callsOf("DenomConfig"), 1, "the next run asks again")
-}
-
 func TestNonFactoryDenomsAskForNoSettings(t *testing.T) {
 	set, n, st := newSet(t)
 	require.NoError(t, set.ResyncOne(context.Background(), "ubze"))

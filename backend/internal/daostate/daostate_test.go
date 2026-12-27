@@ -168,22 +168,14 @@ func TestUnknownDaoIsNotFound(t *testing.T) {
 	assert.ErrorIs(t, err, daostate.ErrNotFound)
 }
 
-// A node before v8.3.0 answers Unimplemented; a node that is down fails the
-// read; a failing rewards source fails a stake DAO's read.
+// A node that is down fails the read; a failing rewards source fails a stake
+// DAO's read.
 func TestNodeFailures(t *testing.T) {
-	old := fixtureDAO()
-	old.err = status.Error(codes.Unimplemented, "unknown service")
-	r := newReader(old, fixtureRewards())
-	_, err := r.Live(context.Background(), 1)
-	assert.ErrorIs(t, err, daostate.ErrUnsupported)
-	assert.False(t, r.Supported(context.Background()), "never answered")
-
 	down := fixtureDAO()
 	down.err = status.Error(codes.Unavailable, "down")
-	_, err = newReader(down, fixtureRewards()).Live(context.Background(), 1)
+	_, err := newReader(down, fixtureRewards()).Live(context.Background(), 1)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, daostate.ErrNotFound)
-	assert.NotErrorIs(t, err, daostate.ErrUnsupported)
 
 	rw := fixtureRewards()
 	rw.err = status.Error(codes.Unavailable, "down")
@@ -191,25 +183,6 @@ func TestNodeFailures(t *testing.T) {
 	assert.ErrorContains(t, err, "reward")
 	_, err = newReader(fixtureDAO(), rw).Live(context.Background(), 1)
 	assert.NoError(t, err, "a static-list DAO reads no rewards")
-}
-
-// Supported turns true once a query answered, and stays true when the node
-// goes down afterwards.
-func TestSupportedIsStickyOnceTheNodeAnswered(t *testing.T) {
-	dao := fixtureDAO()
-	now := time.Unix(1000, 0)
-	r := daostate.New(daostate.Config{Now: func() time.Time { return now }}, daostate.Deps{DAO: dao, Rewards: fixtureRewards()})
-	assert.True(t, r.Supported(context.Background()))
-	dao.err = status.Error(codes.Unavailable, "down")
-	assert.True(t, r.Supported(context.Background()))
-
-	// A NotFound is an answer too.
-	other := fixtureDAO()
-	r2 := newReader(other, fixtureRewards())
-	_, err := r2.Dao(context.Background(), 99)
-	require.ErrorIs(t, err, daostate.ErrNotFound)
-	other.err = status.Error(codes.Unavailable, "down")
-	assert.True(t, r2.Supported(context.Background()))
 }
 
 func TestParams(t *testing.T) {
@@ -233,23 +206,6 @@ func TestAnswersAreCachedUntilTheTTLPasses(t *testing.T) {
 	_, err := r.Dao(context.Background(), 1)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, dao.calls.Load())
-}
-
-// A node without x/dao is asked once per TTL, not once per request.
-func TestSupportedRemembersAFailureForTheTTL(t *testing.T) {
-	dao := fixtureDAO()
-	dao.err = status.Error(codes.Unimplemented, "unknown service")
-	now := time.Unix(1000, 0)
-	r := daostate.New(daostate.Config{Now: func() time.Time { return now }}, daostate.Deps{DAO: dao, Rewards: fixtureRewards()})
-	for range 5 {
-		assert.False(t, r.Supported(context.Background()))
-	}
-	assert.EqualValues(t, 1, dao.calls.Load())
-
-	// The node upgrades: the next look after the TTL finds it.
-	dao.err = nil
-	now = now.Add(daostate.DefaultTTL + time.Second)
-	assert.True(t, r.Supported(context.Background()))
 }
 
 // The hand-written gRPC fixtures of the DAO e2e tests parse as the chain's
@@ -301,18 +257,7 @@ func TestLiveOverTheFakeGRPC(t *testing.T) {
 	assert.Equal(t, "account", live.Controller.EndReason)
 
 	_, err = r.Live(context.Background(), 99)
-	assert.ErrorIs(t, err, daostate.ErrUnsupported, "the fake node answers Unimplemented for a DAO it has no fixture of")
-}
-
-// A node outage is not "no x/dao": the next look asks again.
-func TestSupportedDoesNotRememberAnOutage(t *testing.T) {
-	dao := fixtureDAO()
-	dao.err = status.Error(codes.Unavailable, "down")
-	now := time.Unix(1000, 0)
-	r := daostate.New(daostate.Config{Now: func() time.Time { return now }}, daostate.Deps{DAO: dao, Rewards: fixtureRewards()})
-	assert.False(t, r.Supported(context.Background()))
-	dao.err = nil
-	assert.True(t, r.Supported(context.Background()), "the node is back within the TTL")
+	assert.Error(t, err, "the fake node answers Unimplemented for a DAO it has no fixture of")
 }
 
 // Every source gone: the stake is zero in the bond denom, not in "".

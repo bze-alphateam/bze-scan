@@ -17,6 +17,7 @@ import (
 	"github.com/bze-alphateam/bze-scan/backend/app/dto"
 	"github.com/bze-alphateam/bze-scan/backend/app/middleware"
 	"github.com/bze-alphateam/bze-scan/backend/app/repository"
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 )
 
 const honeyDenom = "factory/bze13gzq40che93tgfm9kzmkpjamah5nj0j73pyhqk/uhoney"
@@ -82,10 +83,14 @@ func (f *fakeTokens) DenomVolume(_ context.Context, _ string, window time.Durati
 	return &f.volume, nil
 }
 
-func tokenServer(f *fakeTokens) *echo.Echo {
+func tokenServer(f *fakeTokens) *echo.Echo { return tokenServerWith(f, keepLogos{}) }
+
+// tokenServerWith is tokenServer serving the logos logos serves.
+func tokenServerWith(f *fakeTokens, logos logourl.Sanitizer) *echo.Echo {
 	e := echo.New()
 	e.HTTPErrorHandler = middleware.ErrorHandler
 	h := controller.NewTokenController(f)
+	h.Logos = logos
 	e.GET("/api/v1/tokens", h.Tokens)
 	e.GET("/api/v1/tokens/:denom", h.Token)
 	e.GET("/api/v1/tokens/:denom/events", h.TokenEvents)

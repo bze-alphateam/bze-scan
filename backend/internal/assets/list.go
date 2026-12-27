@@ -13,6 +13,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 
+	"github.com/bze-alphateam/bze-scan/backend/internal/logourl"
 	"github.com/bze-alphateam/bze-scan/backend/internal/statesync"
 )
 
@@ -64,6 +65,9 @@ type Deps struct {
 	// ChainID is BZE's chain id: its registry asset list names the native
 	// and factory denoms.
 	ChainID string
+	// Logos decides which logo URLs the list serves (the native coin's own
+	// logo aside); nil serves none.
+	Logos logourl.Sanitizer
 	// Clock defaults to the wall clock.
 	Clock Clock
 	// Log defaults to the standard logger.
@@ -129,7 +133,7 @@ func (l *List) Rebuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snap, err := render(build(t, l.deps.Curation, l.deps.ChainID))
+	snap, err := render(build(t, l.deps.Curation, l.deps.ChainID, l.deps.Logos))
 	if err != nil {
 		return err
 	}
