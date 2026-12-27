@@ -74,10 +74,4 @@ test.describe("guardian page", () => {
     await expect(rows.nth(2).getByTestId("emergency-via")).toHaveCount(0);
     await noHorizontalScroll(page);
   });
-
-  test("an older node says the guardian arrives with v8.3.0", async ({ page }) => {
-    await mockApi(page, { "v1/emergency": { ...active, supported: false, active: false } });
-    await page.goto("/guardian");
-    await expect(page.getByTestId("emergency-unsupported")).toContainText("The guardian arrives with chain v8.3.0");
-  });
 });

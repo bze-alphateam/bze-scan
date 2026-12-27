@@ -67,8 +67,6 @@ export function DaosPage() {
   const [type, setType] = useState<DaoType | null>(null);
   const list = useDaos(type);
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
-  // Before chain v8.3.0 the API answers an empty list with supported = false.
-  const supported = list.data ? list.data.pages[0]?.supported !== false : true;
   return (
     <Box>
       <PageTitle
@@ -79,63 +77,55 @@ export function DaosPage() {
           Open the DAO app
         </ExternalLink>
       </PageTitle>
-      {!supported ? (
-        <StateBox icon={<LuCircleHelp size={20} />} title="DAOs arrive with chain v8.3.0" data-testid="daos-unsupported">
-          The chain does not run DAOs yet. They will show here as soon as it upgrades.
+      <FilterPills label="Filter by type" options={FILTERS} value={type} onChange={setType} />
+      {!list.data ? (
+        list.error ? (
+          <StateBox
+            tone="error"
+            icon={<LuTriangleAlert size={20} />}
+            title="The DAOs could not be loaded"
+            actions={
+              <Button size="sm" colorPalette="blue" onClick={() => void list.refetch()}>
+                Try again
+              </Button>
+            }
+            data-testid="daos-error"
+          >
+            The explorer did not answer. Try again in a moment.
+          </StateBox>
+        ) : (
+          <TableSkeleton rows={6} columns={4} />
+        )
+      ) : items.length === 0 ? (
+        <StateBox icon={<LuCircleHelp size={20} />} title={type ? "No DAO of this type yet" : "No DAO yet"} data-testid="daos-empty">
+          <ExternalLink href={daoAppLinks.create}>Create one in the DAO app</ExternalLink>
         </StateBox>
       ) : (
-        <>
-          <FilterPills label="Filter by type" options={FILTERS} value={type} onChange={setType} />
-          {!list.data ? (
-            list.error ? (
-              <StateBox
-                tone="error"
-                icon={<LuTriangleAlert size={20} />}
-                title="The DAOs could not be loaded"
-                actions={
-                  <Button size="sm" colorPalette="blue" onClick={() => void list.refetch()}>
-                    Try again
-                  </Button>
-                }
-                data-testid="daos-error"
-              >
-                The explorer did not answer. Try again in a moment.
-              </StateBox>
-            ) : (
-              <TableSkeleton rows={6} columns={4} />
-            )
-          ) : items.length === 0 ? (
-            <StateBox icon={<LuCircleHelp size={20} />} title={type ? "No DAO of this type yet" : "No DAO yet"} data-testid="daos-empty">
-              <ExternalLink href={daoAppLinks.create}>Create one in the DAO app</ExternalLink>
-            </StateBox>
-          ) : (
-            <ListPanel>
-              <ListHead templateColumns={COLUMNS} aria-hidden>
-                <Text>DAO</Text>
-                <Text hideBelow="c2">Type</Text>
-                <Text hideBelow="c2">Admin</Text>
-                <Text hideBelow="c2">Created</Text>
-              </ListHead>
-              <Box role="list" aria-label="DAOs">
-                {items.map((d) => (
-                  <DaoRow key={d.id} d={d} />
-                ))}
-              </Box>
-            </ListPanel>
-          )}
-          {list.isFetchingNextPage && (
-            <Box mt="3">
-              <TableSkeleton rows={3} columns={4} />
-            </Box>
-          )}
-          {list.hasNextPage && !list.isFetchingNextPage && (
-            <Box mt="3">
-              <Button variant="outline" size="sm" onClick={() => void list.fetchNextPage()}>
-                Show more
-              </Button>
-            </Box>
-          )}
-        </>
+        <ListPanel>
+          <ListHead templateColumns={COLUMNS} aria-hidden>
+            <Text>DAO</Text>
+            <Text hideBelow="c2">Type</Text>
+            <Text hideBelow="c2">Admin</Text>
+            <Text hideBelow="c2">Created</Text>
+          </ListHead>
+          <Box role="list" aria-label="DAOs">
+            {items.map((d) => (
+              <DaoRow key={d.id} d={d} />
+            ))}
+          </Box>
+        </ListPanel>
+      )}
+      {list.isFetchingNextPage && (
+        <Box mt="3">
+          <TableSkeleton rows={3} columns={4} />
+        </Box>
+      )}
+      {list.hasNextPage && !list.isFetchingNextPage && (
+        <Box mt="3">
+          <Button variant="outline" size="sm" onClick={() => void list.fetchNextPage()}>
+            Show more
+          </Button>
+        </Box>
       )}
     </Box>
   );

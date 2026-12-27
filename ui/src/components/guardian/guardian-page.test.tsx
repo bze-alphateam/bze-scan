@@ -106,11 +106,6 @@ describe("GuardianPage status", () => {
     expect(await screen.findByText("The chain is stopped at block 25,120,900")).toBeInTheDocument();
   });
 
-  it("says the switches arrive with v8.3.0 on an older node", async () => {
-    renderWithProviders(<GuardianPage />, { api: api({ ...(clear as Emergency), supported: false, guardian: null }) });
-    expect(await screen.findByTestId("emergency-unsupported")).toHaveTextContent("The guardian arrives with chain v8.3.0");
-  });
-
   it("shows a read-failed state when the state cannot be read", async () => {
     renderWithProviders(<GuardianPage />, { api: api(new Error("502")) });
     expect(await screen.findByTestId("emergency-read-failed")).toHaveTextContent("could not be read");

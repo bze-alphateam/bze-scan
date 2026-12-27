@@ -623,7 +623,7 @@ export function ParametersPage({ group: initial = null }: { group?: string | nul
   // Rows reading `/stats` wait for it, unless it fails: then they say "not available".
   const ready = data && (stats.data || stats.error);
   const groups = ready ? parameterGroups(data, stats.data ?? null) : null;
-  // A group a v8.2.x node does not have (DAOs, Emergency) falls back to the first one.
+  // An unknown group falls back to the first one.
   const shown = groups?.find((g) => g.group === group) ?? (group !== HALTED ? groups?.[0] : undefined);
   const halted = useHaltedDenoms();
   const nav = navDefs(

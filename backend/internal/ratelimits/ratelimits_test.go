@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/ratelimits"
 )
@@ -174,22 +172,11 @@ func TestLimitsAreOrderedByDenomThenChannelNumber(t *testing.T) {
 	assert.Equal(t, []string{"ibc/X"}, snap.Blacklisted)
 }
 
-func TestUnimplementedIsNotSupported(t *testing.T) {
-	q := &fakeQuery{allErr: status.Error(codes.Unimplemented, "unknown service")}
-	snap, err := ratelimits.New(q, 0, nil).Snapshot(context.Background())
-	require.NoError(t, err)
-	assert.False(t, snap.Supported)
-	assert.Empty(t, snap.Limits)
-	assert.NotNil(t, snap.Blacklisted)
-}
-
-func TestBlacklistUnimplementedLeavesTheLimits(t *testing.T) {
+func TestAFailingBlacklistFailsTheRead(t *testing.T) {
 	q := &fakeQuery{limits: []ratelimittypes.RateLimit{limit("ubze", "channel-0", 2, 2, 24, 0, 0, 100)},
-		blackErr: status.Error(codes.Unimplemented, "no")}
-	snap, err := ratelimits.New(q, 0, nil).Snapshot(context.Background())
-	require.NoError(t, err)
-	assert.True(t, snap.Supported)
-	assert.Len(t, snap.Limits, 1)
+		blackErr: errors.New("node down")}
+	_, err := ratelimits.New(q, 0, nil).Snapshot(context.Background())
+	assert.ErrorContains(t, err, "blacklisted denoms")
 }
 
 func TestFailuresAreNotCachedAndReadsAre(t *testing.T) {

@@ -4,10 +4,6 @@
 // "DAO #<id> · <name>" label of its treasury address into explorer.labels. A
 // full resync lists every DAO (also the ones the index missed, created below
 // the live floor); the transformer marks a DAO dirty on each of its events.
-//
-// A node that has not upgraded to v8.3.0 answers Unimplemented: that is
-// "not supported", not a failure: no error, no rows, retried at the next
-// interval.
 package daos
 
 import (
@@ -106,9 +102,6 @@ func (s *Set) FullResync(ctx context.Context) error {
 	var next []byte
 	for {
 		resp, err := s.deps.Client.Daos(ctx, &daotypes.QueryDaosRequest{Pagination: &query.PageRequest{Key: next, Limit: PageLimit}})
-		if status.Code(err) == codes.Unimplemented {
-			return nil
-		}
 		if err != nil {
 			return fmt.Errorf("daos: list: %w", err)
 		}
@@ -136,7 +129,7 @@ func (s *Set) ResyncOne(ctx context.Context, key string) error {
 	resp, err := s.deps.Client.Dao(ctx, &daotypes.QueryDaoRequest{Id: id})
 	switch status.Code(err) {
 	case codes.OK:
-	case codes.NotFound, codes.Unimplemented:
+	case codes.NotFound:
 		return nil
 	default:
 		return fmt.Errorf("daos: dao %d: %w", id, err)

@@ -87,14 +87,6 @@ describe("IbcPage", () => {
     expect(screen.queryByTestId("blocked-denoms")).not.toBeInTheDocument();
   });
 
-  it("still lists the channels, without limits, before chain v8.3.0", async () => {
-    renderWithProviders(<IbcPage />, { api: api({ rateLimits: () => Promise.resolve({ supported: false, items: [], blacklisted_denoms: [] }) }) });
-    expect(await screen.findAllByTestId("channel-card")).toHaveLength(8);
-    expect(screen.getByTestId("limits-unsupported")).toHaveTextContent("IBC limits arrive with chain v8.3.0");
-    expect(screen.queryByTestId("limit-row")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("limits-help")).not.toBeInTheDocument();
-  });
-
   it("offers a retry when the channels cannot be loaded", async () => {
     renderWithProviders(<IbcPage />, { api: api({ ibcChannels: () => Promise.reject(new ApiError(502, "upstream_error", "down")) }) });
     expect(await screen.findByTestId("ibc-error")).toHaveTextContent("The channels could not be loaded");
@@ -179,14 +171,6 @@ describe("IbcPage", () => {
       expect(within(osmosis).getByTestId("channel-state")).toHaveTextContent("Open");
       expect(screen.queryByTestId("ibc-error")).not.toBeInTheDocument();
       expect(screen.queryByTestId("limits-error")).not.toBeInTheDocument();
-    });
-
-    it("keeps the IBC states when the node is from before v8.3.0", async () => {
-      const old: Emergency = { ...closedOsmosis, supported: false };
-      renderWithProviders(<IbcPage />, { api: api({ emergency: () => Promise.resolve(old) }) });
-      const [osmosis] = await screen.findAllByTestId("channel-card");
-      await vi.waitFor(() => expect(within(osmosis).getByTestId("channel-state")).toHaveTextContent("Open"));
-      expect(screen.queryByTestId("channel-closed-help")).not.toBeInTheDocument();
     });
   });
 });

@@ -15,9 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 
 	"github.com/bze-alphateam/bze-scan/backend/internal/emergency"
 	"github.com/bze-alphateam/bze-scan/backend/internal/node"
@@ -129,7 +127,7 @@ func TestEveryQueryMapsIntoTheState(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, &emergency.State{
-		Supported: true, Height: 4405200, Guardian: "bze1guardian", AutomationPaused: true,
+		Height: 4405200, Guardian: "bze1guardian", AutomationPaused: true,
 		ClosedChannels: []string{"channel-3"}, BlockedDenoms: []string{"ibc/AAA"},
 		DisabledMessages: []string{"/bze.tradebin.MsgCreateOrder"}, HaltedDenoms: []string{"factory/bze1x/utok"},
 		Plan: &emergency.Plan{Name: "emergency-halt-4405300", Height: 4405300, Info: "bug", Emergency: true},
@@ -144,7 +142,7 @@ func TestActiveTruthTable(t *testing.T) {
 		state  emergency.State
 		active bool
 	}{
-		"nothing":            {emergency.State{Supported: true}, false},
+		"nothing":            {emergency.State{}, false},
 		"paused automation":  {emergency.State{AutomationPaused: true}, true},
 		"closed channel":     {emergency.State{ClosedChannels: []string{"channel-1"}}, true},
 		"blocked denom":      {emergency.State{BlockedDenoms: []string{"a"}}, true},
@@ -155,21 +153,6 @@ func TestActiveTruthTable(t *testing.T) {
 	} {
 		assert.Equal(t, tc.active, tc.state.Active(), name)
 	}
-}
-
-func TestANodeBeforeV830IsUnsupportedAndEmpty(t *testing.T) {
-	g := newGuardian()
-	g.paramErr = status.Error(codes.Unimplemented, "unknown service bze.guardian.v1.Query")
-	r := newReader(&fakeNode{height: 7}, g, fakeCircuit{}, fakeHalted{}, fakeUpgrade{})
-
-	s, err := r.State(context.Background())
-
-	require.NoError(t, err)
-	assert.False(t, s.Supported)
-	assert.False(t, s.Active())
-	assert.Equal(t, int64(7), s.Height)
-	assert.NotNil(t, s.BlockedDenoms)
-	assert.Empty(t, s.ClosedChannels)
 }
 
 func TestAFailingQueryFailsTheWholeRead(t *testing.T) {

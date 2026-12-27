@@ -100,12 +100,6 @@ describe("DaosPage", () => {
     expect(interval()).toBe(false);
   });
 
-  it("says DAOs arrive with v8.3.0 before the upgrade", async () => {
-    renderWithProviders(<DaosPage />, { api: api({ daos: () => Promise.resolve({ items: [], next_cursor: null, supported: false }) }) });
-    expect(await screen.findByTestId("daos-unsupported")).toHaveTextContent("DAOs arrive with chain v8.3.0");
-    expect(screen.queryByRole("group", { name: "Filter by type" })).toBeNull();
-  });
-
   it("shows an error with a retry", async () => {
     const daos = vi.fn().mockRejectedValueOnce(new ApiError(502, "upstream_error", "x")).mockResolvedValue(all);
     renderWithProviders(<DaosPage />, { api: api({ daos }) });
