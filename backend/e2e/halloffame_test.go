@@ -252,6 +252,10 @@ func TestHallOfFameAppliesTheRule(t *testing.T) {
 		assert.Equal(t, onlySmall, monikersOf(getHallOfFame(t, base).Items), kind+" since the upgrade")
 		clearEvents()
 	}
+	// An event at the upgrade's own height is not after it.
+	event(500, "jailed")
+	assert.Equal(t, both, monikersOf(getHallOfFame(t, base).Items), "jailed at the upgrade height, not since")
+	clearEvents()
 	event(501, "commission_changed")
 	assert.Equal(t, both, monikersOf(getHallOfFame(t, base).Items), "a commission change is no jail")
 	clearEvents()
