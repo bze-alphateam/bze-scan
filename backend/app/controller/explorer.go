@@ -481,8 +481,10 @@ func (h *ExplorerController) Validators(c *echo.Context) error {
 
 // HallOfFame serves GET /api/v1/validators/hall-of-fame: the bonded,
 // unjailed validators that voted on every one of the last proposals whose
-// voting ended and missed at most a few blocks of the signing window, by
-// voting power ascending, in one page, with the rule.
+// voting ended, missed at most a few blocks of the signing window, were not
+// slashed, jailed or unjailed within it nor since the last decided upgrade
+// and came back in time from that upgrade's halt, by voting power
+// ascending, in one page, with the rule.
 func (h *ExplorerController) HallOfFame(c *echo.Context) error {
 	fame, err := h.repo.HallOfFame(c.Request().Context())
 	if err != nil {

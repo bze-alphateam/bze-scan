@@ -364,15 +364,15 @@ export interface ValidatorList extends Page<Validator> {
 
 /**
  * The Hall of Fame rule as the API states it: a vote on each of the last `proposals` closed proposals, at most
- * `max_missed_blocks` missed of the last `signed_blocks_window` blocks (null until known) and, when `upgrade` is set,
- * back at most `max_seconds_back` after that upgrade's halt.
+ * `max_missed_blocks` missed of the last `signed_blocks_window` blocks (null until known), not slashed, jailed or unjailed
+ * within them and, when `upgrade` is set, neither since that upgrade, and back at most `max_seconds_back` after its halt.
  */
 export interface HallOfFameRules {
   proposals: number;
   max_missed_blocks: number;
   signed_blocks_window: number | null;
   max_seconds_back: number;
-  /** The upgrade whose halt members came back from in time; null while none is decided. */
+  /** The upgrade whose halt members came back from in time, not jailed since; null while none is decided. */
   upgrade: { height: number; name: string } | null;
 }
 
