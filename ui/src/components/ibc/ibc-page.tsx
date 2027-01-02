@@ -10,12 +10,13 @@ import { Avatar } from "@/components/ui/avatar";
 import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
 import { Chip, type ChipVariant } from "@/components/ui/chip";
-import { PageTitle } from "@/components/ui/page-head";
+import { PageTitle, SectionHead } from "@/components/ui/page-head";
 import { CardSkeleton } from "@/components/ui/skeleton";
 import { StateBox } from "@/components/ui/state-box";
 import { LIMITS_EXPLAINER, limitsByChannel, limitSymbol } from "@/render/rate-limits";
 import { tokenHref } from "@/render/tokens";
 
+import { groupChannels } from "./channel-groups";
 import { LimitBars } from "./limit-bars";
 import { useNow } from "./use-now";
 
@@ -159,12 +160,14 @@ function Blocked({ denoms }: { denoms: string[] }) {
   );
 }
 
-/** The loaded page: the channels, each with its limits when the chain has them, and the blocked tokens. */
+/** The loaded page: the working channels, then the inactive ones, each with its limits when the chain has them, and the blocked tokens. */
 function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { channels: IbcChannel[]; limits: RateLimitList | undefined; limitsFailed: boolean; retryLimits: () => void; closed: ReadonlySet<string> }) {
   const now = useNow();
   const loaded = limits !== undefined;
   const byChannel = limitsByChannel(limits?.items ?? []);
   const known = new Set(channels.map((c) => c.channel_id));
+  const { working, inactive } = groupChannels(channels, closed);
+  const card = (c: IbcChannel) => <ChannelCard key={c.channel_id} channel={c} limits={byChannel.get(c.channel_id) ?? []} showLimits={loaded} now={now} closedByEmergency={closed.has(c.channel_id)} />;
   const others = (limits?.items ?? []).filter((l) => !known.has(l.channel_id));
   return (
     <Stack gap="4">
@@ -189,7 +192,16 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
           The explorer has not seen a channel yet.
         </StateBox>
       ) : (
-        channels.map((c) => <ChannelCard key={c.channel_id} channel={c} limits={byChannel.get(c.channel_id) ?? []} showLimits={loaded} now={now} closedByEmergency={closed.has(c.channel_id)} />)
+        working.map(card)
+      )}
+      {inactive.length > 0 && (
+        <Box as="section" aria-labelledby="inactive-channels-title" mt={working.length > 0 ? "4" : undefined} data-testid="inactive-channels">
+          <SectionHead id="inactive-channels-title" title="Inactive channels" />
+          <Text mb="4" fontSize="13px" color="fg.muted">
+            Transfers over these channels do not work: the channel is closed, or its light client has expired or is frozen.
+          </Text>
+          <Stack gap="4">{inactive.map(card)}</Stack>
+        </Box>
       )}
       {loaded && others.length > 0 && (
         <Card title="Other channels" meta="Limits on channels the explorer has not listed above." data-testid="other-channels" p="0">

@@ -15,6 +15,10 @@ test.describe("cross-chain", () => {
     await expect(osmosis).toContainText("Osmosis");
     await expect(osmosis.getByTestId("limit-out")).toContainText("1.2M of 2M BZE used (60%)");
     await expect(osmosis.getByTestId("limit-reset")).toContainText("resets in");
+    const inactive = page.getByRole("region", { name: "Inactive channels" });
+    await expect(inactive.getByTestId("channel-card")).toHaveCount(1);
+    await expect(inactive.getByTestId("channel-client")).toBeVisible();
+    await expect(inactive.getByTestId("channel-client")).toContainText("Client expired");
     await expect(page.getByTestId("blocked-denoms")).toBeVisible();
     await page.getByTestId("limits-help").click();
     await expect(page.getByRole("dialog")).toContainText("net flow (out minus in)");
@@ -28,8 +32,10 @@ test.describe("cross-chain", () => {
     await page.goto("/ibc");
     const cards = page.getByTestId("channel-card");
     await expect(cards).toHaveCount(8);
-    await expect(cards.first().getByTestId("channel-state")).toContainText("Closed by an emergency switch");
-    await expect(cards.nth(1).getByTestId("channel-state")).toContainText("Open");
+    const closedCard = page.getByTestId("inactive-channels").getByTestId("channel-card").first();
+    await expect(closedCard).toContainText("Osmosis");
+    await expect(closedCard.getByTestId("channel-state")).toContainText("Closed by an emergency switch");
+    await expect(cards.first().getByTestId("channel-state")).toContainText("Open");
     await expect(page.getByTestId("channel-closed-help")).toHaveCount(1);
     await page.getByTestId("channel-closed-help").click();
     await expect(page.getByTestId("channel-closed-link")).toHaveAttribute("href", "/guardian");
