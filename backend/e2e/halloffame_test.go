@@ -35,9 +35,9 @@ func monikersOf(items []dto.Validator) []string {
 
 // The Hall of Fame: bonded, unjailed validators whose account voted on
 // each of the last four proposals whose voting ended, that missed at most
-// ten blocks and were not jailed or unjailed within the signing window and that came
-// back within ten minutes of the last decided
-// upgrade's halt, by voting power ascending. Older proposals and upgrades
+// ten blocks, were not slashed, jailed or unjailed within the signing window
+// nor since the last decided upgrade and came back within ten minutes of
+// that upgrade's halt, by voting power ascending. Older proposals and upgrades
 // don't count.
 func TestHallOfFameAppliesTheRule(t *testing.T) {
 	e := newSyncEnv(t)
@@ -198,6 +198,85 @@ func TestHallOfFameAppliesTheRule(t *testing.T) {
 	assert.Equal(t, []string{small.moniker}, monikersOf(fame.Items), "large was not back from v-pending")
 
 	// Back to no computed upgrade for the cases below.
+	_, err = e.db.Exec(`DELETE FROM explorer.upgrade_recovery`)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`DELETE FROM explorer.upgrades`)
+	require.NoError(t, err)
+
+	// A jail the signing window has moved past (the cursor is at 50000, the
+	// window 10000 blocks) keeps large out while it is later than the last
+	// decided upgrade.
+	event := func(height int64, kind string) {
+		t.Helper()
+		_, err := e.db.Exec(`INSERT INTO explorer.validator_events (height, tx_index, seq, operator_address, kind, details, time)
+			VALUES ($1, -1, 99990, $2, $3, NULL, now())`, height, large.op, kind)
+		require.NoError(t, err)
+	}
+	clearEvents := func() {
+		t.Helper()
+		_, err := e.db.Exec(`DELETE FROM explorer.validator_events WHERE seq = 99990 AND operator_address = $1`, large.op)
+		require.NoError(t, err)
+	}
+	upgrade := func(height int64, name string) {
+		t.Helper()
+		_, err := e.db.Exec(`INSERT INTO explorer.upgrades (height, proposal_id, name, computed_at)
+			VALUES ($1, $1, $2, now())`, height, name)
+		require.NoError(t, err)
+		back(height, large.op, 10)
+		back(height, small.op, 10)
+	}
+	both, onlySmall := []string{small.moniker, large.moniker}, []string{small.moniker}
+
+	// No decided upgrade, only one still being watched: the window alone counts.
+	_, err = e.db.Exec(`INSERT INTO explorer.upgrades (height, proposal_id, name) VALUES (900, 900, 'v-watched')`)
+	require.NoError(t, err)
+	event(1000, "jailed")
+	event(1100, "unjailed")
+	fame = getHallOfFame(t, base)
+	assert.Nil(t, fame.Rules.Upgrade)
+	assert.Equal(t, both, monikersOf(fame.Items), "no upgrade decided, the window moved past the jail")
+	_, err = e.db.Exec(`DELETE FROM explorer.upgrades`)
+	require.NoError(t, err)
+
+	// Jailed and unjailed after the upgrade.
+	upgrade(500, "v-500")
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, &dto.HallOfFameUpgrade{Height: 500, Name: "v-500"}, fame.Rules.Upgrade)
+	assert.Equal(t, onlySmall, monikersOf(fame.Items), "large was jailed since the upgrade")
+	clearEvents()
+	assert.Equal(t, both, monikersOf(getHallOfFame(t, base).Items), "only the jail kept large out")
+
+	// Each event alone counts; any other kind doesn't.
+	for _, kind := range []string{"slashed", "jailed", "unjailed"} {
+		event(501, kind)
+		assert.Equal(t, onlySmall, monikersOf(getHallOfFame(t, base).Items), kind+" since the upgrade")
+		clearEvents()
+	}
+	event(501, "commission_changed")
+	assert.Equal(t, both, monikersOf(getHallOfFame(t, base).Items), "a commission change is no jail")
+	clearEvents()
+
+	// Jailed and unjailed before a newer upgrade, and since the older one:
+	// the last upgrade cleared it.
+	event(1000, "jailed")
+	event(1100, "unjailed")
+	upgrade(2000, "v-2000")
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, "v-2000", fame.Rules.Upgrade.Name)
+	assert.Equal(t, both, monikersOf(fame.Items), "the jail is older than the last upgrade")
+	clearEvents()
+
+	// Jailed just before an upgrade: the upgrade doesn't clear it while it
+	// is within the window.
+	event(44000, "jailed")
+	event(44100, "unjailed")
+	upgrade(45000, "v-45000")
+	fame = getHallOfFame(t, base)
+	assert.Equal(t, "v-45000", fame.Rules.Upgrade.Name)
+	assert.Equal(t, onlySmall, monikersOf(fame.Items), "large was jailed within the window")
+	clearEvents()
+
+	// Back to no upgrade for the cases below.
 	_, err = e.db.Exec(`DELETE FROM explorer.upgrade_recovery`)
 	require.NoError(t, err)
 	_, err = e.db.Exec(`DELETE FROM explorer.upgrades`)

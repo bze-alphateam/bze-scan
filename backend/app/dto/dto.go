@@ -359,8 +359,9 @@ type HallOfFame struct {
 // HallOfFameRules is the Hall of Fame rule, for clients to word it: a vote
 // on each of the last Proposals proposals whose voting ended, at most
 // MaxMissedBlocks missed of the last SignedBlocksWindow blocks (null until
-// known) and, when Upgrade is not null, back at most MaxSecondsBack after
-// that upgrade's halt.
+// known), not slashed, jailed or unjailed within them and, when Upgrade is
+// not null, neither since that upgrade, and back at most MaxSecondsBack
+// after its halt.
 type HallOfFameRules struct {
 	Proposals          int                `json:"proposals"`
 	MaxMissedBlocks    int                `json:"max_missed_blocks"`

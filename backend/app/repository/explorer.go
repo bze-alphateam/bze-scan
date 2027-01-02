@@ -657,11 +657,12 @@ type HallOfFameUpgrade struct {
 // whatever the option, on every one of the last HallOfFameProposals proposals
 // whose voting ended (all of them while there are fewer; nobody while
 // none ended), that missed at most HallOfFameMaxMissedBlocks blocks of the
-// signing window and were neither slashed, jailed nor unjailed within it
-// (a jail resets the missed count) and that came back at most HallOfFameMaxSecondsBack after
-// the halt of the last decided upgrade (a validator outside the set at that
-// upgrade does not qualify; no condition while no upgrade is decided), by
-// voting power ascending.
+// signing window, that were neither slashed, jailed nor unjailed within it
+// (a jail resets the missed count) nor since the last decided upgrade,
+// whichever reaches further back, and that came back at most
+// HallOfFameMaxSecondsBack after that upgrade's halt (a validator outside
+// the set at that upgrade does not qualify), by voting power ascending.
+// While no upgrade is decided only the window counts.
 func (r *Explorer) HallOfFame(ctx context.Context) (*HallOfFame, error) {
 	h := &HallOfFame{}
 	var up HallOfFameUpgrade
@@ -694,6 +695,9 @@ func (r *Explorer) HallOfFame(ctx context.Context) (*HallOfFame, error) {
 		  FROM explorer.validators v
 		 WHERE status = 'bonded' AND NOT jailed AND missed_blocks <= $1
 		   AND NOT `+jailedInWindow("v")+`
+		   AND ($2::bigint IS NULL OR NOT EXISTS (SELECT 1 FROM explorer.validator_events e
+		       WHERE e.operator_address = v.operator_address AND e.kind IN ('slashed', 'jailed', 'unjailed')
+		         AND e.height > $2))
 		   AND EXISTS (SELECT 1 FROM recent)
 		   AND NOT EXISTS (SELECT 1 FROM recent r WHERE NOT EXISTS (
 		       SELECT 1 FROM explorer.proposal_votes pv WHERE pv.voter = account_address AND pv.proposal_id = r.id))
