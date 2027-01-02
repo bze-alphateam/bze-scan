@@ -32,6 +32,14 @@ function api(extra: Partial<ExplorerApi> = {}): ExplorerApi {
   });
 }
 
+const channelIds = (root: HTMLElement) => within(root).queryAllByTestId("channel-id").map((e) => e.textContent);
+
+/** The inactive group once the emergency read has moved the closed channel into it. */
+async function inactiveWithClosed(): Promise<HTMLElement> {
+  await vi.waitFor(() => expect(channelIds(screen.getByTestId("inactive-channels"))).toEqual(["channel-0", "channel-12"]));
+  return screen.getByTestId("inactive-channels");
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2099-10-11T18:48:00Z") });
 });
@@ -46,7 +54,31 @@ describe("IbcPage", () => {
     expect(within(cards[0]).getByTestId("channel-id")).toHaveTextContent("channel-0");
     expect(within(cards[0]).getByTestId("channel-state")).toHaveTextContent("Open");
     expect(within(cards[0]).getByTestId("channel-client")).toHaveTextContent("Client active");
-    expect(within(cards[6]).getByTestId("channel-client")).toHaveTextContent("Client expired");
+    expect(within(cards[7]).getByTestId("channel-client")).toHaveTextContent("Client expired");
+  });
+
+  it("lists the working channels first and the inactive ones last, under their own heading", async () => {
+    renderWithProviders(<IbcPage />, { api: api() });
+    const inactive = await screen.findByRole("region", { name: "Inactive channels" });
+    expect(channelIds(inactive)).toEqual(["channel-12"]);
+    expect(inactive).toHaveTextContent("The channel is not open, or its light client has expired or is frozen, so transfers over it do not work.");
+    expect(channelIds(document.body)).toEqual(["channel-0", "channel-2", "channel-3", "channel-6", "channel-10", "channel-11", "channel-13", "channel-12"]);
+  });
+
+  it("has no inactive heading when every channel works", async () => {
+    const working = { ...channels, items: channels.items.filter((c) => c.client_status === "active") };
+    renderWithProviders(<IbcPage />, { api: api({ ibcChannels: () => Promise.resolve(working) }) });
+    expect(await screen.findAllByTestId("channel-card")).toHaveLength(7);
+    expect(screen.queryByTestId("inactive-channels")).not.toBeInTheDocument();
+  });
+
+  it("shows only the inactive group when no channel works", async () => {
+    const dead = { ...channels, items: channels.items.map((c) => ({ ...c, client_status: "expired" as const })) };
+    renderWithProviders(<IbcPage />, { api: api({ ibcChannels: () => Promise.resolve(dead) }) });
+    const inactive = await screen.findByRole("region", { name: "Inactive channels" });
+    expect(within(inactive).getAllByTestId("channel-card")).toHaveLength(8);
+    expect(screen.getAllByTestId("channel-card")).toHaveLength(8);
+    expect(screen.queryByTestId("ibc-empty")).not.toBeInTheDocument();
   });
 
   it("shows each channel's limits with the used bars and the reset", async () => {
@@ -139,21 +171,21 @@ describe("IbcPage", () => {
   });
 
   describe("emergency-closed channels", () => {
-    it("shows 'Closed by an emergency switch' with an explainer and a link, on that channel only", async () => {
+    it("moves the channel to the inactive group, with 'Closed by an emergency switch', an explainer and a link on it only", async () => {
       renderWithProviders(<IbcPage />, { api: api({ emergency: () => Promise.resolve(closedOsmosis) }) });
-      const cards = await screen.findAllByTestId("channel-card");
-      await vi.waitFor(() => expect(within(cards[0]).getByTestId("channel-state")).toHaveTextContent("Closed by an emergency switch"));
-      expect(within(cards[1]).getByTestId("channel-state")).toHaveTextContent("Open");
+      const [osmosis, dungeon] = within(await inactiveWithClosed()).getAllByTestId("channel-card");
+      expect(within(osmosis).getByTestId("channel-state")).toHaveTextContent("Closed by an emergency switch");
+      expect(within(dungeon).getByTestId("channel-state")).toHaveTextContent("Open");
       expect(screen.getAllByTestId("channel-closed-help")).toHaveLength(1);
-      await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(within(cards[0]).getByTestId("channel-closed-help"));
+      await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(within(osmosis).getByTestId("channel-closed-help"));
       expect(await screen.findByText(/Only a governance vote can reopen it/)).toBeInTheDocument();
       expect(screen.getByTestId("channel-closed-link")).toHaveAttribute("href", "/guardian");
     });
 
     it("keeps the limits of a closed channel", async () => {
       renderWithProviders(<IbcPage />, { api: api({ emergency: () => Promise.resolve(closedOsmosis) }) });
-      const [osmosis] = await screen.findAllByTestId("channel-card");
-      expect(within(osmosis).getByTestId("limit-out")).toHaveTextContent("1.2M of 2M BZE used (60%)");
+      const [osmosis] = within(await inactiveWithClosed()).getAllByTestId("channel-card");
+      expect(await within(osmosis).findByTestId("limit-out")).toHaveTextContent("1.2M of 2M BZE used (60%)");
     });
 
     it("keeps the IBC states while the emergency read is loading", async () => {
