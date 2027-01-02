@@ -198,7 +198,7 @@ function IbcView({ channels, limits, limitsFailed, retryLimits, closed }: { chan
         <Box as="section" aria-labelledby="inactive-channels-title" mt={working.length > 0 ? "4" : undefined} data-testid="inactive-channels">
           <SectionHead id="inactive-channels-title" title="Inactive channels" />
           <Text mb="4" fontSize="13px" color="fg.muted">
-            Transfers over these channels do not work: the channel is closed, or its light client has expired or is frozen.
+            The channel is not open, or its light client has expired or is frozen, so transfers over it do not work.
           </Text>
           <Stack gap="4">{inactive.map(card)}</Stack>
         </Box>

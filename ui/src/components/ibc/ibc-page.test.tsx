@@ -61,7 +61,7 @@ describe("IbcPage", () => {
     renderWithProviders(<IbcPage />, { api: api() });
     const inactive = await screen.findByRole("region", { name: "Inactive channels" });
     expect(channelIds(inactive)).toEqual(["channel-12"]);
-    expect(inactive).toHaveTextContent("Transfers over these channels do not work");
+    expect(inactive).toHaveTextContent("The channel is not open, or its light client has expired or is frozen, so transfers over it do not work.");
     expect(channelIds(document.body)).toEqual(["channel-0", "channel-2", "channel-3", "channel-6", "channel-10", "channel-11", "channel-13", "channel-12"]);
   });
 
@@ -70,6 +70,15 @@ describe("IbcPage", () => {
     renderWithProviders(<IbcPage />, { api: api({ ibcChannels: () => Promise.resolve(working) }) });
     expect(await screen.findAllByTestId("channel-card")).toHaveLength(7);
     expect(screen.queryByTestId("inactive-channels")).not.toBeInTheDocument();
+  });
+
+  it("shows only the inactive group when no channel works", async () => {
+    const dead = { ...channels, items: channels.items.map((c) => ({ ...c, client_status: "expired" as const })) };
+    renderWithProviders(<IbcPage />, { api: api({ ibcChannels: () => Promise.resolve(dead) }) });
+    const inactive = await screen.findByRole("region", { name: "Inactive channels" });
+    expect(within(inactive).getAllByTestId("channel-card")).toHaveLength(8);
+    expect(screen.getAllByTestId("channel-card")).toHaveLength(8);
+    expect(screen.queryByTestId("ibc-empty")).not.toBeInTheDocument();
   });
 
   it("shows each channel's limits with the used bars and the reset", async () => {
