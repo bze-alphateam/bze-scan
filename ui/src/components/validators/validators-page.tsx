@@ -332,16 +332,26 @@ function HallOfFameList({ fame, query, window }: { fame: Fame; query: string; wi
   const rows = filterByMoniker(items, query);
   // While fewer proposals have closed than the rule counts, the members voted on all of those.
   const proposals = Math.min(rules.proposals, items[0]?.recent_votes.of ?? rules.proposals);
+  // A jail keeps a validator out for the signing window, and until the next upgrade.
+  const unjailedSpan = [
+    rules.signed_blocks_window != null ? "within those blocks" : null,
+    rules.upgrade ? `since the ${rules.upgrade.name} upgrade` : null,
+  ]
+    .filter(Boolean)
+    .join(" or ");
+  const conditions = [
+    `missed no more than ${formatCount(rules.max_missed_blocks)}${
+      rules.signed_blocks_window != null ? ` of the last ${formatCount(rules.signed_blocks_window)}` : ""
+    } blocks`,
+    unjailedSpan ? `were not slashed or jailed ${unjailedSpan}` : null,
+    rules.upgrade ? `came back within ${formatCount(Math.round(rules.max_seconds_back / 60))} minutes of its halt` : null,
+  ].filter((c) => c !== null);
+  const rule = [conditions.slice(0, -1).join(", "), conditions.at(-1)].filter(Boolean).join(" and ");
   return (
     <>
       <Text color="fg.muted" fontSize="13px" maxW="720px" mb="14px" lineHeight="1.55" data-testid="hall-of-fame-intro">
-        Active validators that voted on every one of the last {formatCount(proposals)} proposals, whatever their vote, missed no more
-        than {formatCount(rules.max_missed_blocks)}
-        {rules.signed_blocks_window != null ? ` of the last ${formatCount(rules.signed_blocks_window)}` : ""} blocks
-        {rules.upgrade
-          ? ` and came back within ${formatCount(Math.round(rules.max_seconds_back / 60))} minutes of the ${rules.upgrade.name} upgrade halt`
-          : ""}
-        . The smallest come first: staking with them spreads the voting power.
+        Active validators that voted on every one of the last {formatCount(proposals)} proposals, whatever their vote, {rule}. The
+        smallest come first: staking with them spreads the voting power.
       </Text>
       <ListPanel>
         {rows.length === 0 ? (
